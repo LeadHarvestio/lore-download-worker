@@ -130,6 +130,8 @@ export function resolveStyle(presetId, overrides = {}) {
     throw new Error("Invalid music timeline window.");
   if (result.headline.startSeconds !== undefined && (!Number.isFinite(result.headline.startSeconds) || result.headline.startSeconds < 0 || result.headline.startSeconds > 1800))
     throw new Error("Invalid headline start time.");
+  if (result.headline.xPct !== undefined && (!Number.isFinite(result.headline.xPct) || result.headline.xPct < 0 || result.headline.xPct > 100))
+    throw new Error("Headline horizontal position must be between 0 and 100.");
   if (typeof result.musicStartSeconds !== "number" || !Number.isFinite(result.musicStartSeconds) ||
       result.musicStartSeconds < 0 || result.musicStartSeconds > 10800) throw new Error("Invalid music start time.");
   if (overrides?.headline?.yPct !== undefined && overrides.headline.autoPosition === undefined) {

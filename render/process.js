@@ -3,6 +3,7 @@ import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import { renderHeadlinePng, FONT_DIR } from "./headline.js";
+import { headlineOverlayX } from "./headline-position.js";
 import { buildAss } from "./captions.js";
 import { resolveStyle } from "./styles.js";
 import { validateSourceEdit, encodeSourceEdit, sourceEditDuration } from "./source-edit.js";
@@ -164,7 +165,7 @@ export async function processClip(p) {
     ...creative.filters,
     ...tags.filters,
     `[1:v]format=rgba[hl]`,
-    `[${tags.label}][hl]overlay=x=${style.headline.coverBox ? Math.max(0, Math.min(width - hl.width, width * style.headline.coverBox.xPct / 100 - hl.width / 2)) : "(W-w)/2"}:y=${yTop}${enable}[withhl]`,
+    `[${tags.label}][hl]overlay=x=${headlineOverlayX(style.headline, width, hl.width)}:y=${yTop}${enable}[withhl]`,
     `[withhl]ass='${esc(assPath)}':fontsdir='${esc(FONT_DIR)}',format=yuv420p[outv]`,
   ];
 
