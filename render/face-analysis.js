@@ -49,6 +49,7 @@ export function createFaceAnalysisQueue(directory, isRendererBusy, onIdle = () =
   }
   return {
     get active() { return active; },
+    get stats() { return { active: active ? 1 : 0, queued: queue.length }; },
     get(jobId) {
       const job = jobs.get(jobId);
       if (!job) return null;
