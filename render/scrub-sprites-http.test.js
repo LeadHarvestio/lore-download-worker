@@ -18,7 +18,7 @@ test("assembled authenticated worker: scrub queue, source version, real sheets a
   async function start() {
     child = spawn(process.execPath, [fileURLToPath(new URL("../server.js", import.meta.url))], {
       env: { ...process.env, PORT: "0", API_KEY: "disposable-scrub-test", DOWNLOAD_DIR: downloads,
-        SCRUB_SPRITE_DIR: path.join(directory, "cache"), ENABLE_FACE_TRACKING: "0" },
+        SCRUB_SPRITE_DIR: path.join(directory, "cache"), EDIT_PROXY_DIR: path.join(directory, "proxies"), ENABLE_FACE_TRACKING: "0" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = ""; child.stdout.on("data", text => { output += text; }); child.stderr.on("data", text => { output += text; });
@@ -41,6 +41,15 @@ test("assembled authenticated worker: scrub queue, source version, real sheets a
     }
     assert.equal(job.status, "ready", JSON.stringify(job)); return job;
   }
+  async function prepareProxy() {
+    const response = await request("/api/edit-proxies", { method: "POST", body: JSON.stringify({ clipFilename: "fixture.mp4" }) });
+    assert([200, 202].includes(response.status)); let job = await response.json();
+    const deadline = Date.now() + 20000;
+    while (!["ready", "failed"].includes(job.status) && Date.now() < deadline) {
+      await wait(30); const result = await request(`/api/edit-proxies/${job.jobId}`); assert.equal(result.status, 200); job = await result.json();
+    }
+    assert.equal(job.status, "ready", JSON.stringify(job)); return job;
+  }
   try {
     await start();
     assert.equal((await fetch(root + "/api/runtime/queues")).status, 401);
@@ -49,7 +58,8 @@ test("assembled authenticated worker: scrub queue, source version, real sheets a
     assert.equal(catalog.capabilities.scrubSprites, 1); assert.equal(catalog.capabilities.headlinePosition, 1);
     const initial = await (await request("/api/runtime/queues")).json();
     assert.equal(initial.idle, true);
-    assert.deepEqual(Object.keys(initial.queues).sort(), ["downloads", "renders", "faces", "thumbnails", "previews", "audioSamples", "scrubSprites"].sort());
+    assert.deepEqual(Object.keys(initial.queues).sort(), ["downloads", "renders", "faces", "thumbnails", "previews", "audioSamples", "scrubSprites", "editProxies"].sort());
+    assert.equal(catalog.capabilities.editProxy, 1);
     for (const body of [{ clipFilename: "../fixture.mp4" }, { clipFilename: "https://example.com/clip.mp4" }, { clipFilename: "fixture.mp4", retry: "yes" }])
       assert.equal((await request("/api/scrub-sprites", { method: "POST", body: JSON.stringify(body) })).status, 400);
     const job = await prepare();
@@ -60,14 +70,23 @@ test("assembled authenticated worker: scrub queue, source version, real sheets a
     assert(image.width <= 2048 && image.height <= 2048);
     assert.equal(image.width, job.index.sheets[0].width); assert.equal(image.height, job.index.sheets[0].height);
     assert.equal((await request(`/api/scrub-sprites/${job.jobId}/sheets/unknown.jpg`)).status, 404);
+    const proxy = await prepareProxy(), proxyUrl = `/api/edit-proxies/${proxy.jobId}/preview.mp4`;
+    assert.equal(proxy.proxy.width, 160, "Do not upscale small originals");
+    assert.equal((await fetch(root + proxyUrl)).status, 401);
+    const range = await request(proxyUrl, { headers: { Range: "bytes=0-63" } });
+    assert.equal(range.status, 206); assert.equal((await range.arrayBuffer()).byteLength, 64);
+    assert.equal((await (await request("/api/runtime/queues")).json()).idle, true);
     await stop(); await start();
     assert.equal((await request(`/api/scrub-sprites/${job.jobId}`)).status, 404, "In-memory jobs expire across worker restarts");
     const recovered = await prepare();
     assert.equal(recovered.index.id, job.index.id); assert.deepEqual(recovered.index.frames, job.index.frames);
+    assert.equal((await request(`/api/edit-proxies/${proxy.jobId}`)).status, 404);
+    assert.equal((await prepareProxy()).proxy.id, proxy.proxy.id, "Restart reuses validated proxy content");
     // A rewritten source must never receive an old index merely because its
     // disposable worker filename was reused.
     const future = new Date(Date.now() + 2000); await fs.utimes(path.join(downloads, "fixture.mp4"), future, future);
     assert.equal((await request(`/api/scrub-sprites/${recovered.jobId}`)).status, 409);
     assert.equal((await request(`/api/scrub-sprites/${recovered.jobId}/sheets/${recovered.index.sheets[0].id}`)).status, 409);
+    assert.equal((await request(proxyUrl)).status, 409);
   } finally { await stop(); await fs.rm(directory, { recursive: true, force: true }); }
 });
