@@ -22,6 +22,8 @@ import { livePreviewRecipe } from "./render/live-preview.js";
 import { FONT_DIR } from "./render/headline.js";
 import { orderRenderJobs } from "./render/priority.js";
 import { createFaceAnalysisQueue } from "./render/face-analysis.js";
+import { createScrubSpriteService } from "./render/scrub-sprites.js";
+import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 
 var execFileAsync = promisify(execFile);
 var app = express();
@@ -69,6 +71,7 @@ var processQueue = [];
 var activeProcesses = 0;
 var maxConcurrentProcesses = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || 1));
 var processCleanupTimers = new Map();
+let previewRequests = 0;
 
 if (!fs.existsSync(DOWNLOAD_DIR)) {
   fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
@@ -197,6 +200,28 @@ function publicProcessJob(job) {
 }
 
 const thumbnails = createThumbnailService(DOWNLOAD_DIR);
+const scrubSprites = createScrubSpriteService({
+  downloadDir: DOWNLOAD_DIR,
+  directory: process.env.SCRUB_SPRITE_DIR,
+  isBusy: () => activeProcesses > 0 || faceAnalysis.active || faceAnalysis.stats.queued > 0 ||
+    thumbnails.stats.active > 0 || previewRequests > 0 || audioSampleBusy || downloadQueue.active > 0,
+});
+registerScrubSpriteRoutes(app, { service: scrubSprites, auth, enabled: () => Boolean(API_KEY) });
+// A read-only inventory for future safe releases. Unknown queues are never
+// inferred idle from quiet traffic or the render-only status endpoint.
+app.get("/api/runtime/queues", auth, (_req, res) => {
+  if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
+  const queues = {
+    downloads: { active: downloadQueue.active, queued: downloadQueue.waiting },
+    renders: { active: activeProcesses, queued: processQueue.length },
+    faces: faceAnalysis.stats, thumbnails: thumbnails.stats,
+    previews: { active: previewRequests, queued: 0 },
+    audioSamples: { active: audioSampleBusy ? 1 : 0, queued: 0 },
+    scrubSprites: scrubSprites.stats,
+  };
+  res.set("Cache-Control", "no-store").json({ version: 1, queues,
+    idle: Object.values(queues).every(queue => queue.active === 0 && queue.queued === 0 && !(queue.inflight > 0) && !(queue.submitting > 0)) });
+});
 app.post("/api/thumbnail", auth, async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
   try {
@@ -442,11 +467,14 @@ app.get("/api/transcription-audio/:filename", auth, async function(req, res) {
     return res.send(sample.audio);
   } catch {
     return res.status(422).json({ error: "Could not extract original audio; verify the source has an audio track." });
-  } finally { audioSampleBusy = false; }
+  } finally {
+    audioSampleBusy = false;
+    void scrubSprites.request(name).catch(error => console.warn("[Scrub] Deferred source: " + error.message));
+  }
 });
 
 app.get("/api/styles", auth, function(_req, res) {
-  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, flashBlend: 2, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
+  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, flashBlend: 2, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
 });
 
 app.get("/api/styles/fonts/:id", auth, function(req, res) {
@@ -477,6 +505,7 @@ app.post("/api/preview", auth, async function(req, res) {
   catch (error) { return res.status(400).json({ error: String(error.message).slice(0, 250) }); }
   if (body.censorCaptions !== undefined && typeof body.censorCaptions !== "boolean") return res.status(400).json({ error: "censorCaptions must be a boolean." });
   const workDir = path.join(os.tmpdir(), "preview-" + crypto.randomUUID());
+  previewRequests++;
   try {
     let clipPath = null;
     if (body.clipFilename) {
@@ -506,6 +535,7 @@ app.post("/api/preview", auth, async function(req, res) {
   } catch (error) {
     res.status(500).json({ error: String(error.stderr || error.message || "preview failed").slice(0, 500) });
   } finally {
+    previewRequests--;
     fs.rm(workDir, { recursive: true, force: true }, function() {});
   }
 });
@@ -623,6 +653,8 @@ async function processDownload(jobId, params) {
       isImage: isImage,
       completedAt: Date.now()
     });
+    if (API_KEY && !isImage)
+      void scrubSprites.request(filename).catch(error => console.warn("[Scrub] Deferred source: " + error.message));
 
     console.log("[Download] Complete: " + assetId + " -> " + filename + " (" + (stats.size / 1024 / 1024).toFixed(1) + "MB)");
 

@@ -25,6 +25,7 @@ export function createThumbnailService(directory) {
   }
   function release() { const next = waiters.shift(); if (next) next(); else active--; }
   return {
+    get stats() { return { active, queued: waiters.length, inflight: inflight.size }; },
     hold(filename, pending) {
       if (!/^[a-zA-Z0-9_-]+\.mp4$/.test(filename || "") || typeof pending !== "boolean") fail(400, "Invalid retention request.");
       if (!fs.existsSync(path.join(directory, filename))) fail(404, "Finished video is unavailable.");
