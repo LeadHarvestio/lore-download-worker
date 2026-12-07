@@ -24,6 +24,8 @@ import { orderRenderJobs } from "./render/priority.js";
 import { createFaceAnalysisQueue } from "./render/face-analysis.js";
 import { createScrubSpriteService } from "./render/scrub-sprites.js";
 import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
+import { createEditProxyService } from "./render/edit-proxy.js";
+import { registerEditProxyRoutes } from "./render/edit-proxy-routes.js";
 
 var execFileAsync = promisify(execFile);
 var app = express();
@@ -200,13 +202,22 @@ function publicProcessJob(job) {
 }
 
 const thumbnails = createThumbnailService(DOWNLOAD_DIR);
+let editProxies;
+const backgroundPreviewBusy = () => activeProcesses > 0 || processQueue.length > 0 ||
+  faceAnalysis.active || faceAnalysis.stats.queued > 0 ||
+  thumbnails.stats.active > 0 || thumbnails.stats.queued > 0 ||
+  previewRequests > 0 || audioSampleBusy || downloadQueue.active > 0 || downloadQueue.waiting > 0;
 const scrubSprites = createScrubSpriteService({
   downloadDir: DOWNLOAD_DIR,
   directory: process.env.SCRUB_SPRITE_DIR,
-  isBusy: () => activeProcesses > 0 || faceAnalysis.active || faceAnalysis.stats.queued > 0 ||
-    thumbnails.stats.active > 0 || previewRequests > 0 || audioSampleBusy || downloadQueue.active > 0,
+  isBusy: () => backgroundPreviewBusy() || editProxies?.stats.active > 0,
 });
 registerScrubSpriteRoutes(app, { service: scrubSprites, auth, enabled: () => Boolean(API_KEY) });
+editProxies = createEditProxyService({
+  downloadDir: DOWNLOAD_DIR, directory: process.env.EDIT_PROXY_DIR,
+  isBusy: () => backgroundPreviewBusy() || scrubSprites.stats.active > 0,
+});
+registerEditProxyRoutes(app, { service: editProxies, auth, enabled: () => Boolean(API_KEY) });
 // A read-only inventory for future safe releases. Unknown queues are never
 // inferred idle from quiet traffic or the render-only status endpoint.
 app.get("/api/runtime/queues", auth, (_req, res) => {
@@ -218,6 +229,7 @@ app.get("/api/runtime/queues", auth, (_req, res) => {
     previews: { active: previewRequests, queued: 0 },
     audioSamples: { active: audioSampleBusy ? 1 : 0, queued: 0 },
     scrubSprites: scrubSprites.stats,
+    editProxies: editProxies.stats,
   };
   res.set("Cache-Control", "no-store").json({ version: 1, queues,
     idle: Object.values(queues).every(queue => queue.active === 0 && queue.queued === 0 && !(queue.inflight > 0) && !(queue.submitting > 0)) });
@@ -474,7 +486,7 @@ app.get("/api/transcription-audio/:filename", auth, async function(req, res) {
 });
 
 app.get("/api/styles", auth, function(_req, res) {
-  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, flashBlend: 2, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
+  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, flashBlend: 2, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
 });
 
 app.get("/api/styles/fonts/:id", auth, function(req, res) {
