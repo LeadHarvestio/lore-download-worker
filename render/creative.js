@@ -7,13 +7,15 @@ import { lookup } from "node:dns/promises";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { sourceVideoFilter } from "./video-filters.js";
 import { affineFilter } from "./affine-transform.js";
-import { flashOpacity } from "./director-motion.js";
+import { flashOpacity, LAUNCH_WIPE, LAUNCH_PAN, launchWipeSeconds } from "./director-motion.js";
 import { flashOpacityAt, isFlashV2 } from "./flash.js";
 import { buildSmoothFlashFilters } from "./flash-filter.js";
 import { chatCardSchema, renderChatCard } from "./chat-card.js";
 
 const CHAT_ASSET = "00000000-0000-4000-8000-00000000c4a7";
 const easeExpr = p => `(${p})*(${p})*(3-2*(${p}))`;
+// Launch's transition timings (seconds), shared with the editor preview (launchWipePanel / panShift).
+const WIPE = { ...LAUNCH_WIPE, total: launchWipeSeconds }, PAN = LAUNCH_PAN;
 
 const ROOT = path.resolve("uploads", "context-assets");
 const UUID = /^[a-f0-9-]{36}$/;
@@ -198,12 +200,20 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
   if (shakes.length) {
     for (const effect of shakes) if (!Number.isFinite(effect.strengthPct) || effect.strengthPct < 0 || effect.strengthPct > 3 ||
       !Number.isFinite(effect.startSeconds) || !Number.isFinite(effect.endSeconds) || effect.endSeconds <= effect.startSeconds) throw new Error("Invalid shake interval or strength.");
-    const maximum = Math.max(...shakes.map(e => width * e.strengthPct / 100));
-    const amplitude = shakes.map(e => `${width * e.strengthPct / 100}*${active(e.startSeconds, e.endSeconds, offset)}`).reduce((a, b) => `max(${a},${b})`);
+    // Classic shakes: an even shake at the strongest active strength. Impact shakes (Launch's hit): each one hits within
+    // 0.06 s and dies away by its end, 7 Hz across and 8 Hz up and down (impactShake in director-motion).
+    const classic = shakes.filter(e => e.shape !== "impact"), impact = shakes.filter(e => e.shape === "impact");
+    const impactSize = e => ({ x: .012 * width * e.strengthPct / 1.2, y: .01 * height * e.strengthPct / 1.2 });
+    const maximum = Math.max(0, ...classic.map(e => width * e.strengthPct / 100), ...impact.map(e => Math.max(impactSize(e).x, impactSize(e).y)));
+    const amplitude = classic.length ? classic.map(e => `${width * e.strengthPct / 100}*${active(e.startSeconds, e.endSeconds, offset)}`).reduce((a, b) => `max(${a},${b})`) : "0";
+    const tau = e => `(t+${offset}-${e.startSeconds})`;
+    const envelope = e => `${active(e.startSeconds, e.endSeconds, offset)}*sin(PI/2*min(1,${tau(e)}/0.06))*pow(1-${tau(e)}/${e.endSeconds - e.startSeconds},2)`;
+    const impactX = impact.map(e => `+${impactSize(e).x}*${envelope(e)}*sin(2*PI*7*${tau(e)})`).join("");
+    const impactY = impact.map(e => `+${impactSize(e).y}*${envelope(e)}*sin(2*PI*8*${tau(e)}+1.2)`).join("");
     const enable = shakes.map(e => active(e.startSeconds, e.endSeconds, offset)).join("+");
     const margin = Math.ceil(maximum + 2);
     filters.push(`[${current}]split=2[still][shakeinput]`);
-    filters.push(`[shakeinput]scale=${width + margin * 2}:${height + margin * 2},crop=${width}:${height}:x='${margin}+(${amplitude})*sin((t+${offset})*53)':y='${margin}+(${amplitude})*cos((t+${offset})*47)'[shaken]`);
+    filters.push(`[shakeinput]scale=${width + margin * 2}:${height + margin * 2},crop=${width}:${height}:x='${margin}+(${amplitude})*sin((t+${offset})*53)${impactX}':y='${margin}+(${amplitude})*cos((t+${offset})*47)${impactY}'[shaken]`);
     filters.push(`[still][shaken]overlay=0:0:enable='${enable}'[shakesbase]`);
     current = "shakesbase";
   }
@@ -251,6 +261,18 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
         filters.push(`[flashcolorin${n}]lutrgb=r=${rgb[0]}:g=${rgb[1]}:b=${rgb[2]}[flashcolor${n}]`);
         filters.push(`[flashbase${n}][flashcolor${n}]blend@directorflash${n}=all_mode=${effect.blend ?? "normal"}:all_opacity=${opacity(offset)}:enable='gte(t+${offset},${effect.startSeconds})*lt(t+${offset},${effect.endSeconds})'[${output}]`);
       }
+    } else if (effect.type === "wipe" && effect.shape === "launch") {
+      // Launch's wipe: a white panel with a soft 25 % edge rises from the bottom (cover), holds white over the cut,
+      // then clears upward (reveal), on 2.2-power curves; the cut sits where the cover ends (launchWipePanel).
+      const L = effect.endSeconds - effect.startSeconds, f = WIPE.feather, PH = Math.ceil(height * (1 + 2 * f) / 2) * 2;
+      const a = WIPE.cover / WIPE.total, h = WIPE.hold / WIPE.total, r = WIPE.reveal / WIPE.total;
+      const tau = previewAt === undefined ? `min(max((t+${offset}-${effect.startSeconds})/${L},0),1)` : String(Math.min(1, Math.max(0, (offset - effect.startSeconds) / L)));
+      const edge = I => `(${1 + f}-(${I})*${1 + 2 * f})`;
+      const y = `if(lt(${tau},${a}),${height}*${edge(`pow(${tau}/${a},2.2)`)},if(lt(${tau},${a + h}),${-f * height},${height}*${edge(`1-pow(1-min(1,(${tau}-${a + h})/${r}),2.2)`)}-${(1 + 2 * f) * height}))`;
+      const fh = Math.max(1, Math.round(f * height));
+      // The panel is drawn once (one frame, looped): white with alpha ramps of f·H at its top and bottom.
+      filters.push(`color=c=white:s=${width}x${PH}:r=30:d=1,format=rgba,geq=r=255:g=255:b=255:a='255*min(1,min(Y/${fh},(${PH}-1-Y)/${fh}))',trim=end_frame=1,loop=loop=-1:size=1,setpts=N/30/TB[wipepanel${n}]`);
+      filters.push(`[${current}][wipepanel${n}]overlay=x=0:y='${y}':eval=frame:shortest=1:enable='${enable}'[${output}]`);
     } else if (effect.type === "wipe") {
       // A panel sweeps across and covers the frame exactly at the middle of the window (the cut).
       const color = HEX.test(effect.color ?? "") ? effect.color : "#000000";
@@ -264,7 +286,15 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
       const half = (effect.endSeconds - effect.startSeconds) / 2, mid = effect.startSeconds + half;
       const time = previewAt === undefined ? `(t+${offset})` : String(offset);
       const a = `min(max((${time}-${effect.startSeconds})/${half},0),1)`, b = `min(max((${time}-${mid})/${half},0),1)`;
-      const shift = `if(lt(${time},${mid}),-${width}*pow(${a},3),${width}*pow(1-${b},3))`;
+      // Launch's whip: half a frame out on a cubic in 0.14 s, the cut, then the rest of the way on a damped spring
+      // that overshoots a little and settles (0.34 s); the picture wraps around (panShift).
+      const lead = PAN.out / (PAN.out + PAN.in), u = `min(max((${time}-${effect.startSeconds})/${effect.endSeconds - effect.startSeconds},0),1)`;
+      const q = `max(0,(${u}-${lead})/${1 - lead})`;
+      const spring = `(1-exp(-5*${q})*cos(1.8*PI*${q})*(1-pow(${q},4)))`;
+      const travel = `if(lt(${u},${lead}),0.5*pow(${u}/${lead},3),0.5+0.5*${spring})`;
+      // Wrapped into (-W, 0]: the picture slides left, the next copy follows it in from the right.
+      const shift = effect.shape === "launch" ? `-${width}*(${travel}-floor(${travel}))`
+        : `if(lt(${time},${mid}),-${width}*pow(${a},3),${width}*pow(1-${b},3))`;
       filters.push(`[${current}]split=2[panbase${n}][panmove${n}]`);
       filters.push(`[panmove${n}]gblur=sigma=${Math.round(width * .03)}:sigmaV=0.01:enable='${enable}',split=2[pana${n}][panb${n}]`);
       filters.push(`color=c=black:s=${width}x${height}:r=30:d=${Math.max(.1, duration)}[pancanvas${n}]`);

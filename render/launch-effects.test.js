@@ -101,3 +101,66 @@ test("full 1080p render with Launch's effects together", { timeout: 120000 }, as
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("impact shake: hits at once, shakes about 7 Hz across, dies away by its end (Launch's hit shake)", async () => {
+  const { impactShake } = await import("./director-motion.js");
+  const shake = { type: "shake", startSeconds: .5, endSeconds: .9, strengthPct: 1.2, shape: "impact" };
+  assert.equal(effectSchema.safeParse(shake).success, true);
+  assert.equal(effectSchema.safeParse({ ...shake, type: "flicker" }).success, false, "shape belongs to shakes only");
+  const W = 400, H = 400;
+  const graph = await prepareCreativeInputs({ style: { effects: [shake] }, args: [], nextIndex: 1, width: W, height: H, duration: 1.2, initialLabel: "0:v" });
+  const raw = ffmpeg(["-f", "lavfi", "-i", `nullsrc=s=${W}x${H}:r=30:d=1.2,geq=r='if(lt(X,${W / 2}),255,0)':g=0:b='if(lt(X,${W / 2}),0,255)'`,
+    "-filter_complex", graph.filters.join(";"), "-map", `[${graph.label}]`, ...output]);
+  // Where red turns blue on the middle row: the picture moves left by the shake's dx.
+  const edge = f => { const row = f * W * H * 3 + (H / 2) * W * 3; for (let x = 1; x < W; x++) if (raw[row + x * 3 + 2] > raw[row + x * 3]) return x; return -1; };
+  let moved = 0;
+  for (let f = 0; f < 36; f++) {
+    const expected = W / 2 - impactShake(shake, f / 30).dx * W;
+    assert.ok(Math.abs(edge(f) - expected) <= 2.5, `frame ${f}: edge ${edge(f)}, expected ${expected.toFixed(1)}`);
+    if (Math.abs(edge(f) - W / 2) > 1) moved++;
+  }
+  assert.ok(moved >= 5, "it visibly shakes");
+  assert.equal(edge(28), W / 2, "still again after it dies away");
+});
+
+test("Launch wipe: white rises from the bottom with a soft edge, holds white over the cut, clears upward", async () => {
+  const { launchWipePanel } = await import("./director-motion.js");
+  const W = 120, H = 200, wipe = { type: "wipe", startSeconds: .3, endSeconds: .3 + .22 + 2 / 30 + .26, shape: "launch" };
+  assert.equal(effectSchema.safeParse(wipe).success, true);
+  assert.equal(effectSchema.safeParse({ ...wipe, type: "shake" }).success, false, "launch is a wipe or pan shape");
+  const graph = await prepareCreativeInputs({ style: { effects: [wipe] }, args: [], nextIndex: 1, width: W, height: H, duration: 1.2, initialLabel: "0:v" });
+  const raw = ffmpeg(["-f", "lavfi", "-i", `color=c=0x3080c0:s=${W}x${H}:r=30:d=1.2`, "-filter_complex", graph.filters.join(";"), "-map", `[${graph.label}]`, ...output]);
+  // The first row (from the top) that is fully white, and the last: the solid part of the panel.
+  const white = (f, y) => { const i = f * W * H * 3 + (y * W + W / 2) * 3; return raw[i] > 251 && raw[i + 1] > 251 && raw[i + 2] > 251; };
+  const solid = f => { let a = -1, b = -1; for (let y = 0; y < H; y++) if (white(f, y)) { if (a < 0) a = y; b = y; } return a < 0 ? null : [a, b]; };
+  let checked = 0;
+  for (let f = 0; f < 36; f++) {
+    const p = launchWipePanel(wipe, f / 30), got = solid(f);
+    if (!p) { assert.equal(got, null, `frame ${f}: untouched outside the wipe`); continue; }
+    const from = Math.max(0, (p.top + p.feather) * H), to = Math.min(H, (p.top + p.height - p.feather) * H);
+    if (to - from < 3) continue;
+    assert.ok(got && Math.abs(got[0] - from) <= 3 && Math.abs(got[1] + 1 - to) <= 3, `frame ${f}: white rows ${got}, expected ${from.toFixed(1)}-${to.toFixed(1)}`);
+    checked++;
+  }
+  assert.ok(checked >= 6, `checked ${checked} frames`);
+  const cut = Math.round((wipe.startSeconds + .22) * 30);
+  assert.deepEqual(solid(cut + 1), [0, H - 1], "fully white just after the cut");
+});
+
+test("Launch whip pan: half a frame out before the cut, springs the rest of the way after it, back to rest", async () => {
+  const { panShift } = await import("./director-motion.js");
+  const W = 400, H = 100, pan = { type: "pan", startSeconds: .3, endSeconds: .78, shape: "launch" };
+  assert.equal(effectSchema.safeParse(pan).success, true);
+  const graph = await prepareCreativeInputs({ style: { effects: [pan] }, args: [], nextIndex: 1, width: W, height: H, duration: 1.2, initialLabel: "0:v" });
+  const raw = ffmpeg(["-f", "lavfi", "-i", `nullsrc=s=${W}x${H}:r=30:d=1.2,geq=r='if(lt(X,${W / 2}),255,0)':g=0:b='if(lt(X,${W / 2}),0,255)'`,
+    "-filter_complex", graph.filters.join(";"), "-map", `[${graph.label}]`, ...output]);
+  // The red/blue boundary moves left with the picture (wrapped); the blur softens it, so find where blue overtakes red.
+  const edges = f => { const row = f * W * H * 3 + (H / 2) * W * 3, out = [];
+    for (let x = 1; x < W; x++) { const b0 = raw[row + (x - 1) * 3 + 2] > raw[row + (x - 1) * 3], b1 = raw[row + x * 3 + 2] > raw[row + x * 3]; if (!b0 && b1) out.push(x); }
+    return out; };
+  for (let f = 0; f < 36; f++) {
+    const s = panShift(pan, f / 30) ?? 0, expected = ((W / 2 + s * W) % W + W) % W;
+    assert.ok(edges(f).some(x => Math.abs(x - expected) <= 4), `frame ${f}: red-to-blue at ${edges(f)}, expected ${expected.toFixed(1)}`);
+  }
+  assert.ok(Math.abs((panShift(pan, .3 + .14 - .001) ?? 0) + .5) < .02, "half a frame out at the cut");
+});

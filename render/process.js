@@ -178,8 +178,9 @@ export async function processClip(p) {
     const gain = typeof p.musicDb === "number" ? p.musicDb : -15;
     const window = style.musicWindow;
     const musicDuration = window ? Math.max(.1, Math.min(dur, window.endSeconds) - window.startSeconds) : dur;
-    const fadeOutAt = Math.max(0, musicDuration - 1).toFixed(2);
-    const music = `[${musicIdx}:a]atrim=0:${musicDuration.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.5,afade=t=out:st=${fadeOutAt}:d=1${window ? `,adelay=${Math.round(window.startSeconds * 1000)}:all=1,apad=whole_dur=${dur.toFixed(2)}` : ""}`;
+    // Launch's song bed: in over 0.5 s, out over 1.5 s (shorter windows fade over a third of their length).
+    const fadeOut = Math.min(1.5, musicDuration / 3), fadeOutAt = Math.max(0, musicDuration - fadeOut).toFixed(2);
+    const music = `[${musicIdx}:a]atrim=0:${musicDuration.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.5,afade=t=out:st=${fadeOutAt}:d=${fadeOut.toFixed(2)}${window ? `,adelay=${Math.round(window.startSeconds * 1000)}:all=1,apad=whole_dur=${dur.toFixed(2)}` : ""}`;
     if (musicWav && voiceWav) {
       f.push(`[${voiceIdx}:a]${voiceFilters}[voice]`);
       f.push(`${music},volume=${gain}dB,${STEREO}[mus]`);
