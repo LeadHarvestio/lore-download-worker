@@ -35,7 +35,9 @@ var sourceEditSchema = z2.object({
       cropLeftPct: z2.number().finite().min(0).max(40).optional(),
       cropRightPct: z2.number().finite().min(0).max(40).optional(),
       cropTopPct: z2.number().finite().min(0).max(40).optional(),
-      cropBottomPct: z2.number().finite().min(0).max(40).optional()
+      cropBottomPct: z2.number().finite().min(0).max(40).optional(),
+      // Keep the face-follow path on this piece at this piece's zoom (head lock).
+      follow: z2.boolean().optional()
     }).strict().optional()
   }).strict()).min(1).max(40)
 }).strict().superRefine((edit, ctx) => {

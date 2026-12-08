@@ -21,7 +21,7 @@ const isFlashV2 = (e) => e.type === "flash" && e.flashVersion === 2;
 const extraKeys = ["fps", "rampInFrames", "holdFrames", "rampOutFrames", "peakOpacity", "flashOffsetFrames"];
 function validFlashFields(e) {
   if (e.flashVersion === void 0) return extraKeys.every((key) => e[key] === void 0);
-  return e.type === "flash" && e.flashVersion === 2 && extraKeys.slice(0, 5).every((key) => e[key] !== void 0) && /^#[0-9a-fA-F]{6}$/.test(String(e.color)) && e.envelope === void 0 && (e.blend === void 0 || e.blend === "screen");
+  return e.type === "flash" && e.flashVersion === 2 && extraKeys.slice(0, 5).every((key) => e[key] !== void 0) && /^#[0-9a-fA-F]{6}$/.test(String(e.color)) && e.envelope === void 0 && (e.blend === void 0 || e.blend === "screen" || e.blend === "normal");
 }
 function createFlash(startSeconds, polarity = "positive", style = "pulse", fps = 30) {
   if (!Number.isFinite(startSeconds) || startSeconds < 0 || !Number.isFinite(fps) || fps < 1 / 16 || fps > 1920)

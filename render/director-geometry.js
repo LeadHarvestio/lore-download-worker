@@ -59,7 +59,7 @@ function nameTagPosition(tag, style, sw, sh, width, height, at) {
   const { tracking: _ignored, ...manual } = style.source || {};
   let source = pane ? { ...manual, ...panes[pane].tracking ? { tracking: panes[pane].tracking } : {} } : style.source || {};
   const segment = style.sourceEdit ? segmentAtOutput(style.sourceEdit, at)?.segment : void 0;
-  if (segment?.transform) source = { ...source, ...segment.transform, ...source.tracking ? { tracking: { ...source.tracking, enabled: false } } : {} };
+  if (segment?.transform) source = { ...source, ...segment.transform, ...source.tracking && !segment.transform.follow ? { tracking: { ...source.tracking, enabled: false } } : {} };
   if (segment?.punchScale) source = { ...source, zoom: Math.min(3, Math.max(source.zoom ?? 1, source.tracking?.enabled ? source.tracking.zoom : 1) * segment.punchScale) };
   const geometry = directorForegroundGeometry(sw, sh, width, ph, pane ? panes[pane].mode : style.layout, source, style.effects || [], at);
   const faceX = (point.x + point.w / 2) * sw, faceY = point.y * sh;
