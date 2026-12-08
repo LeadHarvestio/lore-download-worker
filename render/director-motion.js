@@ -3,19 +3,24 @@ import { z } from "zod";
 import { faceTrackingSchema } from "./face-tracking-core.js";
 const unit = () => z.number().finite().min(0).max(1);
 const flashEnvelopeSchema = z.object({ attack: unit(), hold: unit(), decay: unit() }).strict().refine((e) => Math.abs(e.attack + e.hold + e.decay - 1) < 1e-3, "Envelope fractions must sum to 1.");
+const ZOOM_EASINGS = ["linear", "easeOut", "easeInOut", "peakMiddle", "sineOut", "slam"];
+function zoomEase(easing, p) {
+  return easing === "easeOut" ? 1 - (1 - p) ** 3 : easing === "easeInOut" ? p * p * (3 - 2 * p) : easing === "peakMiddle" ? p < 0.5 ? 16 * p ** 5 : 1 - 16 * (1 - p) ** 5 : easing === "sineOut" ? Math.sin(Math.PI / 2 * p) : p;
+}
 const motionEffectFields = {
   blend: z.enum(["normal", "screen", "overlay", "multiply"]).optional(),
   envelope: flashEnvelopeSchema.optional(),
-  fromScale: z.number().finite().min(1).max(1.5).optional(),
-  toScale: z.number().finite().min(1).max(1.5).optional(),
-  easing: z.enum(["linear", "easeOut", "easeInOut"]).optional(),
+  // Up to 5× only for the intro slam; every other move stays within 1.5×.
+  fromScale: z.number().finite().min(1).max(5).optional(),
+  toScale: z.number().finite().min(1).max(5).optional(),
+  easing: z.enum(ZOOM_EASINGS).optional(),
   anchor: z.object({ x: unit(), y: unit() }).strict().optional(),
   // Zoom: how long the move takes (a slow push over the whole piece); default 0.25 s.
   // Mono: how long the colour takes to drain to black and white.
   rampSeconds: z.number().finite().min(0.05).max(60).optional()
 };
 function validMotionFields(e) {
-  return (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
+  return (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
 }
 function flashOpacity(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 0;
@@ -27,8 +32,9 @@ function flashOpacity(e, at) {
 function zoomScale(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 1;
   const p = Math.min(1, (at - e.startSeconds) / Math.min(e.rampSeconds ?? 0.25, e.endSeconds - e.startSeconds));
-  const ease = e.easing === "easeOut" ? 1 - (1 - p) ** 3 : e.easing === "easeInOut" ? p * p * (3 - 2 * p) : p;
-  return (e.fromScale ?? 1) + ((e.toScale ?? 1) - (e.fromScale ?? 1)) * ease;
+  const from = e.fromScale ?? 1, to = e.toScale ?? 1;
+  if (e.easing === "slam") return to * (from / to) ** (1 - p) ** 3;
+  return from + (to - from) * zoomEase(e.easing, p);
 }
 function monoSaturation(e, at) {
   if (e.type !== "mono" || at < e.startSeconds || at >= e.endSeconds) return 1;
@@ -60,6 +66,7 @@ const nameTagSchema = z.object({
   tracking: faceTrackingSchema
 }).strict().refine((t) => t.endSeconds > t.startSeconds && t.tracking.enabled && !!t.tracking.faceId, "Name tags need an explicitly selected enabled face and a positive duration.");
 export {
+  ZOOM_EASINGS,
   flashEnvelopeSchema,
   flashOpacity,
   monoSaturation,
@@ -69,5 +76,6 @@ export {
   sourcePanesSchema,
   validMotionFields,
   wipeEdge,
+  zoomEase,
   zoomScale
 };

@@ -82,7 +82,10 @@ function paneFilter(layout, width, height, sw, sh, settings, look, at, origin = 
     x = `min(max(${width/2}-(${pw})*((${sw}*(${trackExpression(points,"x",time)})-${cx})/${cw}),min(0,${width}-(${pw}))),max(0,(${width}-(${pw}))/2))`;
     y = `min(max(${height/2}-(${ph})*((${sh}*(${trackExpression(points,"y",time)})-${cy})/${ch}),${(height-vh)/2+vh}-(${ph})),${(height-vh)/2})`;
   }
-  const zooms = effects.filter(e => e.type === "zoom"), scale = zoomExpression(zooms, time);
+  // The intro slam starts up to 5× in; the scaled picture is capped at 8192 px on its long side (those first frames
+  // sit under the intro's white flash), so a close-up crop never asks FFmpeg for a giant frame.
+  const zooms = effects.filter(e => e.type === "zoom"), scale = zooms.some(e => Math.max(e.fromScale, e.toScale) > 1.5)
+    ? `min(${zoomExpression(zooms, time)},8192/max(${pw},${ph}))` : zoomExpression(zooms, time);
   let ax = ".5", ay = ".35";
   for (const e of zooms) {
     const active = `gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds})`;
