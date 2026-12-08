@@ -35,6 +35,16 @@ function monoSaturation(e, at) {
   const p = Math.min(1, (at - e.startSeconds) / Math.min(e.rampSeconds ?? 1, e.endSeconds - e.startSeconds));
   return 1 - p * p * (3 - 2 * p);
 }
+function wipeEdge(e, at) {
+  if (e.type !== "wipe" || at < e.startSeconds || at >= e.endSeconds) return null;
+  const p = (at - e.startSeconds) / (e.endSeconds - e.startSeconds);
+  return -1 + 2 * p * p * (3 - 2 * p);
+}
+function panShift(e, at) {
+  if (e.type !== "pan" || at < e.startSeconds || at >= e.endSeconds) return null;
+  const half = (e.endSeconds - e.startSeconds) / 2, mid = e.startSeconds + half;
+  return at < mid ? -(((at - e.startSeconds) / half) ** 3) : (1 - (at - mid) / half) ** 3;
+}
 const pane = z.object({ mode: z.enum(["fill", "blurfit"]), tracking: faceTrackingSchema.optional() }).strict();
 const sourcePanesSchema = z.object({
   topPct: z.number().finite().min(40).max(65),
@@ -55,7 +65,9 @@ export {
   monoSaturation,
   motionEffectFields,
   nameTagSchema,
+  panShift,
   sourcePanesSchema,
   validMotionFields,
+  wipeEdge,
   zoomScale
 };
