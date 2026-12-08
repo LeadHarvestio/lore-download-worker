@@ -13,6 +13,8 @@ from identity_tracker import IdentityTracker, VERSION, compact_track
 
 cv2.setNumThreads(1)
 MAX_DURATION = 180  # Explicit bounded work; never silently reduce evidence fps.
+# Dense tracking takes about half the source length on one core (41 s for 82 s): budget for the 180 s maximum.
+BUDGET = 150
 
 
 def analyze(filename, model, evidence_file=None, speakers=False):
@@ -44,8 +46,8 @@ def analyze(filename, model, evidence_file=None, speakers=False):
             if t + 1e-6 < next_t:
                 continue
             next_t = (int((t + 1e-6) * 10) + 1) / 10
-            if time.monotonic() - started > 55:
-                raise TimeoutError("Face analysis exceeded its 55-second active budget. No partial result was accepted.")
+            if time.monotonic() - started > BUDGET:
+                raise TimeoutError(f"Face analysis exceeded its {BUDGET}-second active budget. No partial result was accepted.")
             h, w = frame.shape[:2]
             scale = min(1, 480 / max(w, h))
             small = cv2.resize(frame, (max(32, round(w * scale)), max(32, round(h * scale))))
@@ -109,10 +111,10 @@ def analyze(filename, model, evidence_file=None, speakers=False):
                 json.dump({"manifest": manifest, "frames": evidence}, out, separators=(",", ":"))
             os.replace(temporary, evidence_file)
         elapsed = time.monotonic() - started
-        if elapsed > 55:
+        if elapsed > BUDGET:
             if evidence_file:
                 os.remove(evidence_file)
-            raise TimeoutError("Face analysis exceeded its 55-second active budget. No partial result was accepted.")
+            raise TimeoutError(f"Face analysis exceeded its {BUDGET}-second active budget. No partial result was accepted.")
         speaker_evidence = None
         if speakers:
             from active_speaker import analyze_speakers

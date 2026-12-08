@@ -15,6 +15,8 @@ const faceTrackingSchema = z.object({
   zoom: z.number().finite().min(1).max(2.5),
   smoothness: z.number().finite().min(0).max(1),
   followSpeed: z.number().finite().min(0.5).max(2.5).optional(),
+  // "steady": Launch's head lock path (zero-lag averaging, still when he is still). Without it, the classic spring.
+  smoothing: z.enum(["spring", "steady"]).optional(),
   deadZonePct: z.number().finite().min(0).max(20),
   faceId: z.string().max(40).optional(),
   startSeconds: z.number().finite().min(0).max(1800),
@@ -34,6 +36,7 @@ function preferredFace(tracks) {
   })).sort((a, b) => b.score - a.score)[0]?.id;
 }
 function smoothFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
+  if (settings.smoothing === "steady") return steadyFaceTrack(settings, duration, manual);
   const input = settings.track.filter((p) => p.confidence >= 0.5 && p.t <= duration);
   if (!input.length) return [{ t: 0, ...manual }, { t: duration, ...manual }];
   const result = [], step = Math.max(0.1, duration / 599);
@@ -70,6 +73,80 @@ function smoothFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   }
   if (result.at(-1).t < duration) result[result.length - 1] = { ...result.at(-1), t: duration };
   return result;
+}
+function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
+  const centre = (p) => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 });
+  const raw = settings.track.filter((p) => p.confidence >= 0.5 && p.t <= duration).sort((a, b) => a.t - b.t);
+  const input = [];
+  for (let i = 0; i < raw.length; i++) {
+    const last = input.at(-1);
+    if (!last) {
+      input.push(raw[i]);
+      continue;
+    }
+    const a = centre(last), b = centre(raw[i]);
+    if (Math.hypot(b.x - a.x, b.y - a.y) <= Math.min(0.35, 0.15 + 0.6 * (raw[i].t - last.t))) {
+      input.push(raw[i]);
+      continue;
+    }
+    const next = raw.slice(i + 1, i + 4);
+    if (next.length === 3 && next.every((p) => Math.hypot(centre(p).x - b.x, centre(p).y - b.y) < 0.08)) input.push(raw[i]);
+  }
+  if (!input.length) return [{ t: 0, ...manual }, { t: duration, ...manual }];
+  const step = Math.max(1 / 30, duration / 599), count = Math.min(600, Math.floor(duration / step) + 1);
+  let index = 0;
+  const target = Array.from({ length: count }, (_, k) => {
+    const t = Math.min(duration, k * step);
+    if (t < input[0].t || t < settings.startSeconds || t > settings.endSeconds) return { ...manual };
+    while (index + 1 < input.length && input[index + 1].t <= t) index++;
+    const a = input[index], b = input[index + 1], ca = centre(a);
+    if (b && b.t - a.t <= 1) {
+      const f2 = clamp((t - a.t) / (b.t - a.t), 0, 1), cb = centre(b);
+      return { x: ca.x + (cb.x - ca.x) * f2, y: ca.y + (cb.y - ca.y) * f2 };
+    }
+    const f = clamp((t - a.t - 0.8) / 0.7, 0, 1);
+    return { x: ca.x + (manual.x - ca.x) * f, y: ca.y + (manual.y - ca.y) * f };
+  });
+  const gaussian = (values, sigma) => {
+    const reach2 = Math.ceil(3 * sigma / step), weights = Array.from({ length: reach2 + 1 }, (_, k) => Math.exp(-((k * step) ** 2) / (2 * sigma * sigma)));
+    return values.map((_, i) => {
+      let w = 0, x = 0, y = 0;
+      for (let k = -reach2; k <= reach2; k++) {
+        const j = i + k;
+        if (j < 0 || j >= values.length) continue;
+        const g = weights[Math.abs(k)];
+        w += g;
+        x += g * values[j].x;
+        y += g * values[j].y;
+      }
+      return { x: x / w, y: y / w };
+    });
+  };
+  const short = gaussian(target, 0.1 + 0.28 * settings.smoothness);
+  const dead = Math.max(0.01, settings.deadZonePct / 100 / 2), minHold = Math.round(0.8 / step);
+  const hold = Array(count).fill(null);
+  for (let i = 0; i < count; ) {
+    let j = i + 1, lo = { x: short[i].x, y: short[i].y }, hi = { ...lo };
+    while (j < count) {
+      const p = short[j], nlo = { x: Math.min(lo.x, p.x), y: Math.min(lo.y, p.y) }, nhi = { x: Math.max(hi.x, p.x), y: Math.max(hi.y, p.y) };
+      if (nhi.x - nlo.x > 2 * dead || nhi.y - nlo.y > 2 * dead) break;
+      lo = nlo;
+      hi = nhi;
+      j++;
+    }
+    if (j - i >= minHold) {
+      const mid = (values) => values.sort((u, v) => u - v)[values.length >> 1];
+      const at = { x: mid(short.slice(i, j).map((p) => p.x)), y: mid(short.slice(i, j).map((p) => p.y)) };
+      for (let k = i; k < j; k++) hold[k] = at;
+      i = j;
+    } else i++;
+  }
+  const piecewise = short.map((p, i) => hold[i] ?? p), eased = gaussian(piecewise, 0.12), reach = Math.ceil(0.36 / step);
+  return eased.map((p, i) => {
+    const h = hold[i], interior = !!h && hold.slice(Math.max(0, i - reach), i + reach + 1).every((q) => q === h) && i - reach >= 0 && i + reach < count;
+    const v = interior ? h : p;
+    return { t: i === count - 1 ? duration : Math.min(duration, i * step), x: clamp(v.x, 0, 1), y: clamp(v.y, 0, 1) };
+  });
 }
 function trackedForegroundGeometry(sw, sh, width, height, layout, source, tracking, camera) {
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);
@@ -112,5 +189,6 @@ export {
   faceTrackingSchema,
   preferredFace,
   smoothFaceTrack,
+  steadyFaceTrack,
   trackedForegroundGeometry
 };

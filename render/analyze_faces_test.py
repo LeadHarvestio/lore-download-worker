@@ -81,8 +81,8 @@ class AnalyzerTests(unittest.TestCase):
             self.run_analysis(Capture(fps=5))
 
     def test_last_frame_cannot_finish_over_budget_and_return_success(self):
-        with patch.object(analyzer.time, "monotonic", side_effect=[0.] * 11 + [56.]):
-            with self.assertRaisesRegex(TimeoutError, "55-second active budget"):
+        with patch.object(analyzer.time, "monotonic", side_effect=[0.] * 11 + [analyzer.BUDGET + 1.]):
+            with self.assertRaisesRegex(TimeoutError, f"{analyzer.BUDGET}-second active budget"):
                 self.run_analysis(Capture())
 
 

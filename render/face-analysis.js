@@ -23,13 +23,14 @@ export function createFaceAnalysisQueue(directory, isRendererBusy, onIdle = () =
     active = true; job.status = "processing"; job.startedAt = Date.now();
      execute(process.env.PYTHON_BIN || "python3", [script, item.file, ...(candidate ? ["--evidence", item.evidence] : []),
       ...(item.speakers ? ["--speakers"] : [])], {
-      timeout: item.speakers ? 240000 : 60000, maxBuffer: 5 * 1024 * 1024,
+      // The dense tracker gets its own 150 s budget (plus start-up); the classic scan keeps 60 s.
+      timeout: item.speakers ? 240000 : candidate ? 170000 : 60000, maxBuffer: 5 * 1024 * 1024,
       env: { ...process.env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" },
     }, (error, stdout, stderr) => {
       try {
         // Preserve explicit bounded-source/rate failures, not raw arbitrary stderr.
         if (error) {
-          const limitation = String(stderr || "").match(/(?:Dense face analysis supports sources up to 180 seconds\. Split longer sources before analysis\.|Source frame rate is below the required 10 fps evidence rate\.|Face analysis exceeded its 55-second active budget\. No partial result was accepted\.)/);
+          const limitation = String(stderr || "").match(/(?:Dense face analysis supports sources up to 180 seconds\. Split longer sources before analysis\.|Source frame rate is below the required 10 fps evidence rate\.|Face analysis exceeded its \d+-second active budget\. No partial result was accepted\.)/);
           throw Error(limitation?.[0] || "Face analysis failed or exceeded its active-time budget. Retry when the worker is idle.");
         }
         const result = JSON.parse(stdout);
