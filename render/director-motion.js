@@ -17,10 +17,12 @@ const motionEffectFields = {
   anchor: z.object({ x: unit(), y: unit() }).strict().optional(),
   // Zoom: how long the move takes (a slow push over the whole piece); default 0.25 s.
   // Mono: how long the colour takes to drain to black and white.
-  rampSeconds: z.number().finite().min(0.05).max(60).optional()
+  rampSeconds: z.number().finite().min(0.05).max(60).optional(),
+  // Shake: "impact" is Launch's hit shake (see impactShake); without it, the classic even shake.
+  shape: z.enum(["impact"]).optional()
 };
 function validMotionFields(e) {
-  return (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
+  return (e.shape === void 0 || e.type === "shake") && (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
 }
 function flashOpacity(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 0;
@@ -35,6 +37,13 @@ function zoomScale(e, at) {
   const from = e.fromScale ?? 1, to = e.toScale ?? 1;
   if (e.easing === "slam") return to * (from / to) ** (1 - p) ** 3;
   return from + (to - from) * zoomEase(e.easing, p);
+}
+function impactShake(e, at) {
+  const tau = at - e.startSeconds, length = e.endSeconds - e.startSeconds;
+  if (e.type !== "shake" || !(tau >= 0) || tau >= length) return { dx: 0, dy: 0 };
+  const k = (e.strengthPct ?? 1.2) / 1.2, decay = (1 - tau / length) ** 2;
+  const m = Math.sin(Math.PI / 2 * Math.min(1, tau / 0.06)) * decay;
+  return { dx: 0.012 * k * m * Math.sin(2 * Math.PI * 7 * tau), dy: 0.01 * k * m * Math.sin(2 * Math.PI * 8 * tau + 1.2) };
 }
 function monoSaturation(e, at) {
   if (e.type !== "mono" || at < e.startSeconds || at >= e.endSeconds) return 1;
@@ -69,6 +78,7 @@ export {
   ZOOM_EASINGS,
   flashEnvelopeSchema,
   flashOpacity,
+  impactShake,
   monoSaturation,
   motionEffectFields,
   nameTagSchema,

@@ -1,6 +1,7 @@
 import { FONTS } from "./styles.js";
 import { createCanvas } from "@napi-rs/canvas";
 import { loadFonts } from "./headline.js";
+import { captionLineHeight, isLaunchCaptionAnimation, launchCaptionKeyframes } from "./caption-motion.js";
 
 // "#RRGGBB" -> "&HBBGGRR&" (ASS inline override colour)
 function ass(hex) {
@@ -56,7 +57,7 @@ export function buildCaptionCues({ words, width, style }) {
       if (end <= start) end = start + .12;
       return [{ start, end, fontSize: size, pop: !!style.pop && wi === 0,
         words: labels.map((text, k) => ({ text, active: k === wi, color: chunk[k].color,
-          breakBefore: k > 0 && (!!style.stacked || !!chunk[k].breakBefore) })).filter((_word, k) => style.animation !== "reference" || k <= wi) }];
+          breakBefore: k > 0 && (!!style.stacked || !!chunk[k].breakBefore) })).filter((_word, k) => (style.animation !== "reference" && !isLaunchCaptionAnimation(style.animation)) || k <= wi) }];
     });
   });
 }
@@ -94,10 +95,27 @@ export function buildAss({ words, width, height, style }) {
       const body = cue.words.map((cw, index) =>
         `${index ? cw.breakBefore ? "\\N" : " " : ""}{\\1c${ass(cw.color || (cw.active ? S.highlightColor : S.textColor))}}${cw.text}`
       ).join("");
-      const pos = `\\an5\\pos(${x},${y})\\fs${fs}`;
+      // Launch entrances: the word's size (and for bounce its height) follows launchCaptionKeyframes, then it sits still.
+      // Size changes chain as \t transforms in one event; bounce also moves, so it is split into one event per keyframe.
+      const launch = isLaunchCaptionAnimation(S.animation) && S.pop !== false;
+      const keys = launch ? launchCaptionKeyframes(S.animation, Math.round((end - start) * 1000)) : null;
+      const pct = v => +(v * 100).toFixed(1);
+      const lift = v => +(v * captionLineHeight(fs)).toFixed(1);
+      const scaleTags = list => `\\fscx${pct(list[0].sx)}\\fscy${pct(list[0].sy)}` +
+        list.slice(1).map((k, n) => `\\t(${list[n].ms - list[0].ms},${k.ms - list[0].ms},\\fscx${pct(k.sx)}\\fscy${pct(k.sy)})`).join("");
+      const pieces = !launch ? [{ from: start, to: end, motion: null, dy: [0, 0] }]
+        : S.animation !== "bounce" ? [{ from: start, to: end, motion: scaleTags(keys), dy: [0, 0] }]
+        : [...keys.slice(1).map((k, n) => ({ from: start + keys[n].ms / 1000, to: start + k.ms / 1000,
+            motion: scaleTags([keys[n], k]), dy: [lift(keys[n].dy), lift(k.dy)] })),
+          ...(start + keys.at(-1).ms / 1000 < end - .005 ? [{ from: start + keys.at(-1).ms / 1000, to: end, motion: "\\fscx100\\fscy100", dy: [0, 0] }] : [])];
+      const place = (px, py, dy, dur) => dy[0] === dy[1] ? `\\pos(${px},${+(py + dy[0]).toFixed(1)})`
+        : `\\move(${px},${+(py + dy[0]).toFixed(1)},${px},${+(py + dy[1]).toFixed(1)},0,${dur})`;
+      for (const piece of pieces) {
+      const dur = Math.max(0, Math.round((piece.to - piece.from) * 1000));
+      const pos = `\\an5${place(x, y, piece.dy, dur)}\\fs${fs}`;
       const ms = Math.min(300, Math.max(40, Number(S.animationMs) || 100));
       const exit = Math.max(ms, Math.round((end - start) * 1000) - ms);
-      const pop = S.pop === false || S.animation === "none" ? "" : S.animation === "reference"
+      const pop = launch ? piece.motion : S.pop === false || S.animation === "none" ? "" : S.animation === "reference"
         ? `\\fscx128\\fscy72\\blur6\\t(0,${ms},\\fscx100\\fscy100\\blur${blur})\\t(${exit},${exit + ms},\\fscx138\\fscy70\\blur7\\alpha&HFF&)`
         : cue.pop ? `\\fscx82\\fscy82\\t(0,${ms},\\fscx100\\fscy100)` : "";
 
@@ -106,16 +124,17 @@ export function buildAss({ words, width, height, style }) {
         const gb = +(width * S.glow.blurPct / 100).toFixed(1);
         const plain = cue.words.map((cw, index) => `${index ? cw.breakBefore ? "\\N" : " " : ""}{\\3c${ass(cw.color || S.glow.color)}}${cw.text}`).join("");
         const glowPop = pop.replace(`\\blur${blur})`, `\\blur${gb})`);
-        events.push(`Dialogue: 0,${t(start)},${t(end)},Default,,0,0,0,,{${pos}\\blur${gb}${glowPop}\\bord${gs}\\shad0\\1a&HFF&\\3a&H40&}${plain}`);
+        events.push(`Dialogue: 0,${t(piece.from)},${t(piece.to)},Default,,0,0,0,,{${pos}\\blur${gb}${glowPop}\\bord${gs}\\shad0\\1a&HFF&\\3a&H40&}${plain}`);
       }
       const softShadow = Math.max(0, width * (S.shadowBlurPct || 0) / 100);
       if (softShadow) {
-        const shadowPos = pos.replace(/\\pos\([^)]*\)/, `\\pos(${(width / 2 + shadow).toFixed(1)},${(height * S.yPct / 100 + shadow).toFixed(1)})`);
+        const shadowPos = `\\an5${place(+(width / 2 + shadow).toFixed(1), +(height * S.yPct / 100 + shadow).toFixed(1), piece.dy, dur)}\\fs${fs}`;
         const shadowText = cue.words.map((cw, index) => `${index ? cw.breakBefore ? "\\N" : " " : ""}${cw.text}`).join("");
         const shadowPop = pop.replace(`\\blur${blur})`, `\\blur${softShadow})`);
-        events.push(`Dialogue: 1,${t(start)},${t(end)},Default,,0,0,0,,{${shadowPos}\\blur${softShadow}${shadowPop}\\bord${outline}\\shad0\\1c${ass(S.shadowColor)}\\3c${ass(S.shadowColor)}\\1a&H40&\\3a&H40&}${shadowText}`);
+        events.push(`Dialogue: 1,${t(piece.from)},${t(piece.to)},Default,,0,0,0,,{${shadowPos}\\blur${softShadow}${shadowPop}\\bord${outline}\\shad0\\1c${ass(S.shadowColor)}\\3c${ass(S.shadowColor)}\\1a&H40&\\3a&H40&}${shadowText}`);
       }
-      events.push(`Dialogue: ${softShadow ? 2 : 1},${t(start)},${t(end)},Default,,0,0,0,,{${pos}\\blur${blur}${pop}${softShadow ? "\\shad0" : ""}}${body}`);
+      events.push(`Dialogue: ${softShadow ? 2 : 1},${t(piece.from)},${t(piece.to)},Default,,0,0,0,,{${pos}\\blur${blur}${pop}${softShadow ? "\\shad0" : ""}}${body}`);
+      }
   });
 
   return head.concat(events).join("\n") + "\n";

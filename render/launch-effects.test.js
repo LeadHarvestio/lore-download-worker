@@ -101,3 +101,24 @@ test("full 1080p render with Launch's effects together", { timeout: 120000 }, as
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("impact shake: hits at once, shakes about 7 Hz across, dies away by its end (Launch's hit shake)", async () => {
+  const { impactShake } = await import("./director-motion.js");
+  const shake = { type: "shake", startSeconds: .5, endSeconds: .9, strengthPct: 1.2, shape: "impact" };
+  assert.equal(effectSchema.safeParse(shake).success, true);
+  assert.equal(effectSchema.safeParse({ ...shake, type: "flicker" }).success, false, "shape belongs to shakes only");
+  const W = 400, H = 400;
+  const graph = await prepareCreativeInputs({ style: { effects: [shake] }, args: [], nextIndex: 1, width: W, height: H, duration: 1.2, initialLabel: "0:v" });
+  const raw = ffmpeg(["-f", "lavfi", "-i", `nullsrc=s=${W}x${H}:r=30:d=1.2,geq=r='if(lt(X,${W / 2}),255,0)':g=0:b='if(lt(X,${W / 2}),0,255)'`,
+    "-filter_complex", graph.filters.join(";"), "-map", `[${graph.label}]`, ...output]);
+  // Where red turns blue on the middle row: the picture moves left by the shake's dx.
+  const edge = f => { const row = f * W * H * 3 + (H / 2) * W * 3; for (let x = 1; x < W; x++) if (raw[row + x * 3 + 2] > raw[row + x * 3]) return x; return -1; };
+  let moved = 0;
+  for (let f = 0; f < 36; f++) {
+    const expected = W / 2 - impactShake(shake, f / 30).dx * W;
+    assert.ok(Math.abs(edge(f) - expected) <= 2.5, `frame ${f}: edge ${edge(f)}, expected ${expected.toFixed(1)}`);
+    if (Math.abs(edge(f) - W / 2) > 1) moved++;
+  }
+  assert.ok(moved >= 5, "it visibly shakes");
+  assert.equal(edge(28), W / 2, "still again after it dies away");
+});

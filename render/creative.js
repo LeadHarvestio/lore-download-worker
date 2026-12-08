@@ -198,12 +198,20 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
   if (shakes.length) {
     for (const effect of shakes) if (!Number.isFinite(effect.strengthPct) || effect.strengthPct < 0 || effect.strengthPct > 3 ||
       !Number.isFinite(effect.startSeconds) || !Number.isFinite(effect.endSeconds) || effect.endSeconds <= effect.startSeconds) throw new Error("Invalid shake interval or strength.");
-    const maximum = Math.max(...shakes.map(e => width * e.strengthPct / 100));
-    const amplitude = shakes.map(e => `${width * e.strengthPct / 100}*${active(e.startSeconds, e.endSeconds, offset)}`).reduce((a, b) => `max(${a},${b})`);
+    // Classic shakes: an even shake at the strongest active strength. Impact shakes (Launch's hit): each one hits within
+    // 0.06 s and dies away by its end, 7 Hz across and 8 Hz up and down (impactShake in director-motion).
+    const classic = shakes.filter(e => e.shape !== "impact"), impact = shakes.filter(e => e.shape === "impact");
+    const impactSize = e => ({ x: .012 * width * e.strengthPct / 1.2, y: .01 * height * e.strengthPct / 1.2 });
+    const maximum = Math.max(0, ...classic.map(e => width * e.strengthPct / 100), ...impact.map(e => Math.max(impactSize(e).x, impactSize(e).y)));
+    const amplitude = classic.length ? classic.map(e => `${width * e.strengthPct / 100}*${active(e.startSeconds, e.endSeconds, offset)}`).reduce((a, b) => `max(${a},${b})`) : "0";
+    const tau = e => `(t+${offset}-${e.startSeconds})`;
+    const envelope = e => `${active(e.startSeconds, e.endSeconds, offset)}*sin(PI/2*min(1,${tau(e)}/0.06))*pow(1-${tau(e)}/${e.endSeconds - e.startSeconds},2)`;
+    const impactX = impact.map(e => `+${impactSize(e).x}*${envelope(e)}*sin(2*PI*7*${tau(e)})`).join("");
+    const impactY = impact.map(e => `+${impactSize(e).y}*${envelope(e)}*sin(2*PI*8*${tau(e)}+1.2)`).join("");
     const enable = shakes.map(e => active(e.startSeconds, e.endSeconds, offset)).join("+");
     const margin = Math.ceil(maximum + 2);
     filters.push(`[${current}]split=2[still][shakeinput]`);
-    filters.push(`[shakeinput]scale=${width + margin * 2}:${height + margin * 2},crop=${width}:${height}:x='${margin}+(${amplitude})*sin((t+${offset})*53)':y='${margin}+(${amplitude})*cos((t+${offset})*47)'[shaken]`);
+    filters.push(`[shakeinput]scale=${width + margin * 2}:${height + margin * 2},crop=${width}:${height}:x='${margin}+(${amplitude})*sin((t+${offset})*53)${impactX}':y='${margin}+(${amplitude})*cos((t+${offset})*47)${impactY}'[shaken]`);
     filters.push(`[still][shaken]overlay=0:0:enable='${enable}'[shakesbase]`);
     current = "shakesbase";
   }
