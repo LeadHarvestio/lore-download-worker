@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { prepareCreativeInputs, edgedCutout, validateAssetUrl } from "./creative.js";
+import { prepareCreativeInputs, edgedCutout, validateAssetUrl, allowedAssetHost } from "./creative.js";
 import { buildAss, buildCaptionCues } from "./captions.js";
 import { PRESETS, FONTS } from "./styles.js";
 const run = promisify(execFile);
@@ -21,6 +21,15 @@ test("context fetch only permits public app asset routes", () => {
     `https://example.replit.app/api/clips/file/${uuid}.mp4`,
     `https://attacker.example/api/editing-assets/${uuid}/file`,
   ]) assert.throws(() => validateAssetUrl(url, uuid));
+});
+
+test("Railway app domains and ASSET_HOSTS custom domains may serve assets, nothing else", () => {
+  assert.equal(validateAssetUrl(`https://clipper-production.up.railway.app/api/editing-assets/${uuid}/file`, uuid).hostname, "clipper-production.up.railway.app");
+  assert.throws(() => validateAssetUrl(`https://up.railway.app.attacker.example/api/editing-assets/${uuid}/file`, uuid));
+  assert.throws(() => validateAssetUrl(`https://clipper-production.up.railway.app/api/clips/file/${uuid}.mp4`, uuid));
+  assert.equal(allowedAssetHost("clips.example.com", " https://Clips.Example.com/ , other.example"), true);
+  assert.equal(allowedAssetHost("evil.example", "clips.example.com"), false);
+  assert.equal(allowedAssetHost("clips.example.com", ""), false);
 });
 
 test("signed private media links retain strict asset URL validation", () => {

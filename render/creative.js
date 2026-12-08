@@ -20,6 +20,15 @@ const UUID = /^[a-f0-9-]{36}$/;
 const HEX = /^#[a-f0-9]{6}$/i;
 const pending = new Map();
 const active = (start, end, offset) => `between(t+${offset},${start},${end})`;
+/**
+ * Where the app serves its editing assets: Replit and Railway app domains, plus any custom domain listed in
+ * ASSET_HOSTS (comma-separated host names, e.g. "clips.example.com"). Only the exact asset path is ever fetched.
+ */
+export function allowedAssetHost(hostname, extra = process.env.ASSET_HOSTS) {
+  const host = String(hostname || "").toLowerCase();
+  if (/\.(replit\.app|replit\.dev|up\.railway\.app)$/.test(host)) return true;
+  return String(extra || "").split(",").map(h => h.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "")).filter(Boolean).includes(host);
+}
 export function validateAssetUrl(value, assetId) {
   const url = new URL(value);
   const entries = [...url.searchParams];
@@ -29,7 +38,7 @@ export function validateAssetUrl(value, assetId) {
     /^\d{10}$/.test(url.searchParams.get("mediaExpires") || "") &&
     /^[a-f0-9]{64}$/.test(url.searchParams.get("mediaSignature") || "");
   if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") ||
-      !/\.(replit\.app|replit\.dev)$/.test(url.hostname) ||
+      !allowedAssetHost(url.hostname) ||
       url.pathname !== `/api/editing-assets/${assetId}/file` || url.hash ||
       (url.search && !signedMediaQuery)) throw new Error("Invalid context asset URL.");
   return url;
