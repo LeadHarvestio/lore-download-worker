@@ -9,10 +9,13 @@ const motionEffectFields = {
   fromScale: z.number().finite().min(1).max(1.5).optional(),
   toScale: z.number().finite().min(1).max(1.5).optional(),
   easing: z.enum(["linear", "easeOut", "easeInOut"]).optional(),
-  anchor: z.object({ x: unit(), y: unit() }).strict().optional()
+  anchor: z.object({ x: unit(), y: unit() }).strict().optional(),
+  // Zoom: how long the move takes (a slow push over the whole piece); default 0.25 s.
+  // Mono: how long the colour takes to drain to black and white.
+  rampSeconds: z.number().finite().min(0.05).max(60).optional()
 };
 function validMotionFields(e) {
-  return (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
+  return (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
 }
 function flashOpacity(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 0;
@@ -23,9 +26,14 @@ function flashOpacity(e, at) {
 }
 function zoomScale(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 1;
-  const p = Math.min(1, (at - e.startSeconds) / Math.min(0.25, e.endSeconds - e.startSeconds));
+  const p = Math.min(1, (at - e.startSeconds) / Math.min(e.rampSeconds ?? 0.25, e.endSeconds - e.startSeconds));
   const ease = e.easing === "easeOut" ? 1 - (1 - p) ** 3 : e.easing === "easeInOut" ? p * p * (3 - 2 * p) : p;
   return (e.fromScale ?? 1) + ((e.toScale ?? 1) - (e.fromScale ?? 1)) * ease;
+}
+function monoSaturation(e, at) {
+  if (e.type !== "mono" || at < e.startSeconds || at >= e.endSeconds) return 1;
+  const p = Math.min(1, (at - e.startSeconds) / Math.min(e.rampSeconds ?? 1, e.endSeconds - e.startSeconds));
+  return 1 - p * p * (3 - 2 * p);
 }
 const pane = z.object({ mode: z.enum(["fill", "blurfit"]), tracking: faceTrackingSchema.optional() }).strict();
 const sourcePanesSchema = z.object({
@@ -44,6 +52,7 @@ const nameTagSchema = z.object({
 export {
   flashEnvelopeSchema,
   flashOpacity,
+  monoSaturation,
   motionEffectFields,
   nameTagSchema,
   sourcePanesSchema,

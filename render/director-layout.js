@@ -42,7 +42,8 @@ export function sourcePlaneRects(style, sw, sh, width, height, edit, at) {
   const segment = segmentAtOutput(edit, at)?.segment;
   const transform = segment?.transform;
   return paneDefinitions(style, height).map(pane => {
-    let source = transform ? { ...pane.source, ...transform, tracking: undefined } : pane.source;
+    const { follow, ...placement } = transform || {};
+    let source = transform ? { ...pane.source, ...placement, ...(follow ? {} : { tracking: undefined }) } : pane.source;
     if (segment?.punchScale !== undefined) source = { ...source, zoom: Math.min(3,
       Math.max(source.zoom ?? 1, source.tracking?.enabled ? source.tracking.zoom : 1) * segment.punchScale) };
     const g = directorForegroundGeometry(sw, sh, width, pane.height, pane.mode, source, style.effects || [], at);

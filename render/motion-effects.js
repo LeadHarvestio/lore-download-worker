@@ -7,7 +7,7 @@ const unit = () => z.number().finite().min(0).max(1);
 // Additive only: do not normalize/default old effect fields.
 export const effectSchema = z.object({
   id: z.string().max(80).optional(),
-  type: z.enum(["flash", "zoom", "shake", "flicker"]),
+  type: z.enum(["flash", "zoom", "shake", "flicker", "mono"]),
   startSeconds: time(), endSeconds: time(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   opacity: unit().optional(), strengthPct: z.number().finite().min(0).max(3).optional(),
@@ -24,7 +24,8 @@ export function validateMotionEffects(style = {}) {
 export function zoomExpression(effects, time) {
   let expression = "1";
   for (const e of effects.filter(e => e.type === "zoom")) {
-    const p = `min(max((${time}-${e.startSeconds})/${Math.min(.25, e.endSeconds-e.startSeconds)},0),1)`;
+    // rampSeconds: a slow push over the whole piece; without it the classic 0.25 s move.
+    const p = `min(max((${time}-${e.startSeconds})/${Math.min(e.rampSeconds ?? .25, e.endSeconds-e.startSeconds)},0),1)`;
     const ease = e.easing === "easeOut" ? `(1-pow(1-${p},3))` :
       e.easing === "easeInOut" ? `(${p}*${p}*(3-2*${p}))` : p;
     expression = `if(gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds}),${e.fromScale}+${e.toScale-e.fromScale}*${ease},${expression})`;

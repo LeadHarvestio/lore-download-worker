@@ -12,9 +12,11 @@ export function segmentFramingFilter(layout, width, height, sw, sh, source, look
     cursor = start + (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
     spans.push({ start, end: cursor, transform: segment.transform, punchScale: segment.punchScale });
   }
+  // "follow" is an instruction, not a source setting: it only decides whether the face path stays on.
+  const placement = ({ follow: _follow, ...transform }) => transform;
   const settings = span => {
     const s = span.transform
-      ? { ...source, ...span.transform, ...(source.tracking ? { tracking: { ...source.tracking, enabled: false } } : {}) }
+      ? { ...source, ...placement(span.transform), ...(source.tracking && !span.transform.follow ? { tracking: { ...source.tracking, enabled: false } } : {}) }
       : source;
     return !dynamicPunch && span.punchScale !== undefined ? { ...s, zoom: Math.min(3,
       Math.max(s.zoom ?? 1, s.tracking?.enabled ? s.tracking.zoom : 1) * span.punchScale) } : s;

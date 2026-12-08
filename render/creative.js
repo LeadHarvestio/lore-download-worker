@@ -8,7 +8,7 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { sourceVideoFilter } from "./video-filters.js";
 import { affineFilter } from "./affine-transform.js";
 import { flashOpacity } from "./director-motion.js";
-import { isFlashV2 } from "./flash.js";
+import { flashOpacityAt, isFlashV2 } from "./flash.js";
 import { buildSmoothFlashFilters } from "./flash-filter.js";
 
 const ROOT = path.resolve("uploads", "context-assets");
@@ -191,19 +191,35 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
   // Canvas composites regular flicker before the new blended flash pass.
   // Keep the legacy order byte-for-byte when no blended flash was authored.
   const blendedFlash = e => e.type === "flash" && (e.blend !== undefined || e.envelope !== undefined);
-  const legacyEffects = effects.filter(e => !isFlashV2(e));
-  const orderedEffects = [...legacyEffects.filter(e => !blendedFlash(e)), ...legacyEffects.filter(blendedFlash)];
+  // Solid (normal-blend) smooth hits are painted like blended flashes; screen hits keep the shared pass.
+  const solidHit = e => isFlashV2(e) && e.blend === "normal";
+  const legacyEffects = effects.filter(e => !isFlashV2(e) || solidHit(e));
+  // Black & white drains the picture first, so a white flash after it lands on colour.
+  const orderedEffects = [...legacyEffects.filter(e => e.type === "mono"),
+    ...legacyEffects.filter(e => e.type !== "mono" && !blendedFlash(e)), ...legacyEffects.filter(blendedFlash)];
   for (const [n, effect] of orderedEffects.entries()) {
     if (effect.type === "shake" || effect.type === "zoom") continue;
     if (!Number.isFinite(effect.startSeconds) || !Number.isFinite(effect.endSeconds) || effect.endSeconds <= effect.startSeconds) throw new Error("Invalid effect interval.");
     const output = `effect${n}`, enable = active(effect.startSeconds, effect.endSeconds, offset);
-    if (effect.type === "flash") {
-      if (!HEX.test(effect.color) || !(effect.opacity >= 0 && effect.opacity <= 1)) throw new Error("Invalid flash color or strength.");
+    if (effect.type === "mono") {
+      const ramp = Math.min(effect.rampSeconds ?? 1, effect.endSeconds - effect.startSeconds);
+      if (!(ramp > 0)) throw new Error("Invalid black-and-white drain.");
+      // Saturation per frame: smooth drain to grey over the ramp, held, colour back at the end.
+      const p = `min(max((t+${offset}-${effect.startSeconds})/${ramp},0),1)`;
+      const saturation = previewAt === undefined
+        ? `if(between(t+${offset},${effect.startSeconds},${effect.endSeconds}),1-${p}*${p}*(3-2*${p}),1)`
+        : String((() => { const q = Math.min(1, Math.max(0, (offset - effect.startSeconds) / ramp)); return offset >= effect.startSeconds && offset < effect.endSeconds ? 1 - q * q * (3 - 2 * q) : 1; })());
+      filters.push(`[${current}]hue=s='${saturation}'[${output}]`);
+    } else if (effect.type === "flash") {
+      const solid = isFlashV2(effect);
+      if (!HEX.test(effect.color) || !(solid ? effect.peakOpacity >= 0 && effect.peakOpacity <= 1 : effect.opacity >= 0 && effect.opacity <= 1))
+        throw new Error("Invalid flash color or strength.");
       if (effect.blend === undefined && effect.envelope === undefined) {
         filters.push(`[${current}]drawbox=x=0:y=0:w=iw:h=ih:color=${effect.color.replace("#", "0x")}@${effect.opacity}:t=fill:enable='${enable}'[${output}]`);
       } else {
         const commands = [];
-        const opacity = t => (effect.blend ?? "normal") === "normal" ? 1-flashOpacity(effect,t) : flashOpacity(effect,t);
+        const strength = t => solid ? flashOpacityAt(effect, t) : flashOpacity(effect, t);
+        const opacity = t => (effect.blend ?? "normal") === "normal" ? 1-strength(t) : strength(t);
         if (previewAt === undefined) for (let frame = Math.max(0, Math.ceil(effect.startSeconds*30));
           frame <= Math.ceil(Math.min(duration,effect.endSeconds)*30); frame++) {
           const t = frame/30;
@@ -245,7 +261,7 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
     } else throw new Error("Unsupported video effect.");
     current = output;
   }
-  const smooth = buildSmoothFlashFilters(current, "smoothflashout", effects.filter(isFlashV2), width, height, offset);
+  const smooth = buildSmoothFlashFilters(current, "smoothflashout", effects.filter(e => isFlashV2(e) && !solidHit(e)), width, height, offset);
   filters.push(...smooth.filters);
   current = smooth.label;
   return { filters, label: current, nextIndex: index, audioFilters, audioLabels };

@@ -12,7 +12,7 @@ export function foregroundRect({ layout, width, height, sw, sh, source, edit, pr
     cursor = start + (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
     if (at >= start && at < cursor) {
       if (segment.transform) settings = { ...settings, ...segment.transform,
-        ...(settings.tracking ? { tracking: { ...settings.tracking, enabled: false } } : {}) };
+        ...(settings.tracking && !segment.transform.follow ? { tracking: { ...settings.tracking, enabled: false } } : {}) };
       break;
     }
   }
