@@ -7,7 +7,7 @@ const unit = () => z.number().finite().min(0).max(1);
 // Additive only: do not normalize/default old effect fields.
 export const effectSchema = z.object({
   id: z.string().max(80).optional(),
-  type: z.enum(["flash", "zoom", "shake", "flicker", "mono"]),
+  type: z.enum(["flash", "zoom", "shake", "flicker", "mono", "wipe", "pan"]),
   startSeconds: time(), endSeconds: time(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   opacity: unit().optional(), strengthPct: z.number().finite().min(0).max(3).optional(),
