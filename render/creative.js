@@ -10,6 +10,10 @@ import { affineFilter } from "./affine-transform.js";
 import { flashOpacity } from "./director-motion.js";
 import { flashOpacityAt, isFlashV2 } from "./flash.js";
 import { buildSmoothFlashFilters } from "./flash-filter.js";
+import { chatCardSchema, renderChatCard } from "./chat-card.js";
+
+const CHAT_ASSET = "00000000-0000-4000-8000-00000000c4a7";
+const easeExpr = p => `(${p})*(${p})*(3-2*(${p}))`;
 
 const ROOT = path.resolve("uploads", "context-assets");
 const UUID = /^[a-f0-9-]{36}$/;
@@ -96,11 +100,17 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
   const offset = previewAt ?? 0;
   const rawLayers = style.layers || [], effects = style.effects || [];
   if (!Array.isArray(rawLayers) || rawLayers.length > 13 || !Array.isArray(effects) || effects.length > 30) throw new Error("Invalid creative layer count.");
-  const layers = rawLayers.map(layer => {
+  // Chat cards are drawn here as images and then placed like any other image layer.
+  const cards = Array.isArray(style.chatCards) ? style.chatCards.map(card => chatCardSchema.parse(card)) : [];
+  if (cards.length > 3) throw new Error("At most 3 chat cards.");
+  const chatLayers = await Promise.all(cards.map(async card => ({ kind: "image", assetId: CHAT_ASSET, chatFile: await renderChatCard(card, width),
+    startSeconds: card.startSeconds, endSeconds: card.endSeconds, xPct: 50, yPct: card.yPct, widthPct: card.widthPct, heightPct: 45,
+    mode: "overlay", enterAnimation: "pop" })));
+  const layers = [...rawLayers.map(layer => {
     if (layer.anchor === undefined) return layer;
     if (layer.anchor !== "end" || !Number.isFinite(layer.mediaDurationSeconds) || layer.mediaDurationSeconds <= 0 || layer.mediaDurationSeconds > 10) throw new Error("Invalid end-anchored animation.");
     return { ...layer, startSeconds: Math.max(0, duration - layer.mediaDurationSeconds), endSeconds: duration };
-  });
+  }), ...chatLayers];
   let index = nextIndex, mainIndex = originalIndex;
   if (layers.some(l => l.mode !== "overlay") && mainIndex === undefined) {
     mainIndex = index++; if (previewAt !== undefined) args.push("-ss", String(previewAt));
@@ -112,7 +122,7 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
     if (!["cutout", "video", "image"].includes(layer.kind) || !UUID.test(layer.assetId) ||
         !Number.isFinite(layer.startSeconds) || !Number.isFinite(layer.endSeconds) || layer.endSeconds <= layer.startSeconds) throw new Error("Invalid timed context layer.");
     if (previewAt !== undefined && (previewAt < layer.startSeconds || previewAt >= layer.endSeconds)) continue;
-    let file = await resolver(layer);
+    let file = layer.chatFile || await resolver(layer);
     let targetWidth = Math.max(2, Math.round(width * layer.widthPct / 100));
     if (layer.affine && layer.kind === "cutout" && layer.glow?.enabled) {
       const image = await loadImage(file);
@@ -232,6 +242,26 @@ export async function prepareCreativeInputs({ style, args, nextIndex, width, hei
         filters.push(`[flashcolorin${n}]lutrgb=r=${rgb[0]}:g=${rgb[1]}:b=${rgb[2]}[flashcolor${n}]`);
         filters.push(`[flashbase${n}][flashcolor${n}]blend@directorflash${n}=all_mode=${effect.blend ?? "normal"}:all_opacity=${opacity(offset)}:enable='gte(t+${offset},${effect.startSeconds})*lt(t+${offset},${effect.endSeconds})'[${output}]`);
       }
+    } else if (effect.type === "wipe") {
+      // A panel sweeps across and covers the frame exactly at the middle of the window (the cut).
+      const color = HEX.test(effect.color ?? "") ? effect.color : "#000000";
+      const length = effect.endSeconds - effect.startSeconds;
+      const p = previewAt === undefined ? `min(max((t+${offset}-${effect.startSeconds})/${length},0),1)`
+        : String(Math.min(1, Math.max(0, (offset - effect.startSeconds) / length)));
+      filters.push(`color=c=${color.replace("#", "0x")}:s=${width}x${height}:r=30:d=${Math.max(.1, duration)}[wipepanel${n}]`);
+      filters.push(`[${current}][wipepanel${n}]overlay=x='-W+2*W*(${easeExpr(p)})':y=0:eval=frame:enable='${enable}'[${output}]`);
+    } else if (effect.type === "pan") {
+      // A whip pan: the picture slides out to the left and back in from the right, blurred, wrapping around.
+      const half = (effect.endSeconds - effect.startSeconds) / 2, mid = effect.startSeconds + half;
+      const time = previewAt === undefined ? `(t+${offset})` : String(offset);
+      const a = `min(max((${time}-${effect.startSeconds})/${half},0),1)`, b = `min(max((${time}-${mid})/${half},0),1)`;
+      const shift = `if(lt(${time},${mid}),-${width}*pow(${a},3),${width}*pow(1-${b},3))`;
+      filters.push(`[${current}]split=2[panbase${n}][panmove${n}]`);
+      filters.push(`[panmove${n}]gblur=sigma=${Math.round(width * .03)}:sigmaV=0.01:enable='${enable}',split=2[pana${n}][panb${n}]`);
+      filters.push(`color=c=black:s=${width}x${height}:r=30:d=${Math.max(.1, duration)}[pancanvas${n}]`);
+      filters.push(`[pancanvas${n}][pana${n}]overlay=x='${shift}':y=0:eval=frame[panone${n}]`);
+      filters.push(`[panone${n}][panb${n}]overlay=x='if(gt(${shift},0),${shift}-${width},${shift}+${width})':y=0:eval=frame[panned${n}]`);
+      filters.push(`[panbase${n}][panned${n}]overlay=0:0:enable='${enable}'[${output}]`);
     } else if (effect.type === "flicker") {
       const speed = effect.speedHz ?? .8, amount = effect.amount ?? .025, glow = effect.glow ?? .2;
       if (!Number.isFinite(speed) || speed < .1 || speed > 2 ||
