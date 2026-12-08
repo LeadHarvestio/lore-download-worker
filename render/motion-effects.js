@@ -27,8 +27,13 @@ export function zoomExpression(effects, time) {
     // rampSeconds: a slow push over the whole piece; without it the classic 0.25 s move.
     const p = `min(max((${time}-${e.startSeconds})/${Math.min(e.rampSeconds ?? .25, e.endSeconds-e.startSeconds)},0),1)`;
     const ease = e.easing === "easeOut" ? `(1-pow(1-${p},3))` :
-      e.easing === "easeInOut" ? `(${p}*${p}*(3-2*${p}))` : p;
-    expression = `if(gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds}),${e.fromScale}+${e.toScale-e.fromScale}*${ease},${expression})`;
+      e.easing === "easeInOut" ? `(${p}*${p}*(3-2*${p}))` :
+      // Launch's push: still, fast through the middle, settles (matches zoomEase in director-motion).
+      e.easing === "peakMiddle" ? `if(lt(${p},0.5),16*pow(${p},5),1-16*pow(1-${p},5))` :
+      e.easing === "sineOut" ? `sin(PI/2*${p})` : p;
+    // The intro slam: from far in to full size, to·(from/to)^((1-p)³).
+    const value = e.easing === "slam" ? `${e.toScale}*pow(${e.fromScale / e.toScale},pow(1-${p},3))` : `${e.fromScale}+${e.toScale-e.fromScale}*${ease}`;
+    expression = `if(gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds}),${value},${expression})`;
   }
   return expression;
 }

@@ -9,6 +9,7 @@ import { validateStyleInput } from "../video-processor.js";
 import { resolveStyle } from "./styles.js";
 import { directorLayoutFilter, sourcePlaneRects } from "./director-layout.js";
 import { directorForegroundGeometry, nameTagPosition } from "./director-geometry.js";
+import { zoomScale } from "./director-motion.js";
 import { prepareStackedCreative } from "./stacked-creative.js";
 import { prepareNameTags } from "./name-tags.js";
 import { processClip } from "./process.js";
@@ -175,5 +176,26 @@ test("name text and arrows move with selected cached face and hide at half-open 
       fs.writeFileSync(path.join(process.env.DIRECTOR_EVIDENCE_DIR, "decoded-export.png"),
         run(["-ss", "0.4", "-i", final, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-threads", "1", "-"]));
     }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Launch motion: the intro slams in from 5× and settles by 0.7 s; the push follows the peak-middle curve", async () => {
+  const dir = temp();
+  try {
+    const source = fixture(dir);
+    const slam = { type: "zoom", startSeconds: 0, endSeconds: .7, fromScale: 5, toScale: 1, easing: "slam", anchor: { x: .5, y: .38 }, rampSeconds: .7 };
+    const push = { type: "zoom", startSeconds: .8, endSeconds: 1.4, fromScale: 1, toScale: 1.2, easing: "peakMiddle", anchor: { x: .5, y: .38 }, rampSeconds: .5 };
+    const style = resolveStyle("boxed_red", { layout: "fill", effects: [slam, push] });
+    const output = encode(dir, source, directorLayoutFilter(style, 216, 384, 640, 360, style.source), "launch-motion");
+    // The yellow band ends 8 % down the source; zoomed around 38 % down, its edge lands at (0.38 − 0.30·scale)·H.
+    const edge = async at => { const f = await decoded(output, at);
+      let y = 0; while (y < f.height && f.pixel(108, y)[0] > 180 && f.pixel(108, y)[1] > 180 && f.pixel(108, y)[2] < 90) y++;
+      return y / f.height; };
+    const scaleAt = async at => (.38 - await edge(at)) / .30;
+    assert.equal(await edge(.1), 0, "far in at the start: the band is pushed off the top");
+    assert.ok(Math.abs(await scaleAt(.75) - 1) < .04, "full size once the slam settles");
+    for (const [at, expected] of [[.9, zoomScale(push, .9)], [1.05, zoomScale(push, 1.05)], [1.35, zoomScale(push, 1.35)]])
+      assert.ok(Math.abs(await scaleAt(at) - expected) < .04, `push at ${at}s: expected ${expected.toFixed(3)}, got ${(await scaleAt(at)).toFixed(3)}`);
+    assert.ok(zoomScale(push, .9) < 1.01 && zoomScale(push, 1.2) > 1.19, "still at the start, fast through the middle, settled after the ramp");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
