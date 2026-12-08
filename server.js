@@ -23,6 +23,7 @@ import { FONT_DIR } from "./render/headline.js";
 import { orderRenderJobs } from "./render/priority.js";
 import { createFaceAnalysisQueue } from "./render/face-analysis.js";
 import { createScrubSpriteService } from "./render/scrub-sprites.js";
+import { glance } from "./render/glance.js";
 import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 import { createEditProxyService } from "./render/edit-proxy.js";
 import { registerEditProxyRoutes } from "./render/edit-proxy-routes.js";
@@ -50,6 +51,16 @@ app.post("/api/analyze/faces", auth, (req, res) => {
   if (!(benchmark ? faceTrackingInstalled() : faceTrackingReady())) return res.status(503).json({ error: "Face tracking is awaiting performance validation and activation." });
   try { res.status(202).json(faceAnalysis.enqueue(req.body.clipFilename, req.body.force === true, req.body.speakerFollow === true)); }
   catch (error) { res.status(400).json({ error: error.message }); }
+});
+// Deep edit's quick look at a source: timestamped contact sheets and a loudness curve. One at a time.
+let glanceBusy = false;
+app.post("/api/analyze/glance", auth, async (req, res) => {
+  if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
+  if (glanceBusy) return res.status(429).json({ error: "Another Deep edit is looking at a clip. Try again in a moment." });
+  glanceBusy = true;
+  try { res.set("Cache-Control", "no-store").json(await glance(DOWNLOAD_DIR, req.body)); }
+  catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "The quick look at this source failed." }); }
+  finally { glanceBusy = false; }
 });
 app.get("/api/analyze/faces/:jobId", auth, (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
@@ -486,7 +497,7 @@ app.get("/api/transcription-audio/:filename", auth, async function(req, res) {
 });
 
 app.get("/api/styles", auth, function(_req, res) {
-  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
+  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, glance: API_KEY ? 1 : 0, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1 } });
 });
 
 app.get("/api/styles/fonts/:id", auth, function(req, res) {
