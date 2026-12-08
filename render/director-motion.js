@@ -18,11 +18,12 @@ const motionEffectFields = {
   // Zoom: how long the move takes (a slow push over the whole piece); default 0.25 s.
   // Mono: how long the colour takes to drain to black and white.
   rampSeconds: z.number().finite().min(0.05).max(60).optional(),
-  // Shake: "impact" is Launch's hit shake (see impactShake); without it, the classic even shake.
-  shape: z.enum(["impact"]).optional()
+  // Shake: "impact" is Launch's hit shake (see impactShake). Wipe and pan: "launch" is Launch's white rising wipe
+  // and spring whip (launchWipePanel, panShift). Without a shape, the classic version.
+  shape: z.enum(["impact", "launch"]).optional()
 };
 function validMotionFields(e) {
-  return (e.shape === void 0 || e.type === "shake") && (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
+  return (e.shape === void 0 || e.shape === "impact" && e.type === "shake" || e.shape === "launch" && (e.type === "wipe" || e.type === "pan")) && (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
 }
 function flashOpacity(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 0;
@@ -55,8 +56,26 @@ function wipeEdge(e, at) {
   const p = (at - e.startSeconds) / (e.endSeconds - e.startSeconds);
   return -1 + 2 * p * p * (3 - 2 * p);
 }
+const LAUNCH_WIPE = { cover: 0.22, hold: 2 / 30, reveal: 0.26, feather: 0.25 };
+const LAUNCH_PAN = { out: 0.14, in: 0.34 };
+const launchWipeSeconds = LAUNCH_WIPE.cover + LAUNCH_WIPE.hold + LAUNCH_WIPE.reveal;
+function launchWipePanel(e, at) {
+  if (e.type !== "wipe" || e.shape !== "launch" || at < e.startSeconds || at >= e.endSeconds) return null;
+  const { cover, hold, reveal, feather: f } = LAUNCH_WIPE, u = (at - e.startSeconds) / (e.endSeconds - e.startSeconds);
+  const a = cover / launchWipeSeconds, h = hold / launchWipeSeconds, r = reveal / launchWipeSeconds;
+  const edge = (I) => 1 + f - I * (1 + 2 * f);
+  const top = u < a ? edge((u / a) ** 2.2) : u < a + h ? -f : edge(1 - (1 - Math.min(1, (u - a - h) / r)) ** 2.2) - (1 + 2 * f);
+  return { top, height: 1 + 2 * f, feather: f };
+}
 function panShift(e, at) {
   if (e.type !== "pan" || at < e.startSeconds || at >= e.endSeconds) return null;
+  if (e.shape === "launch") {
+    const lead = LAUNCH_PAN.out / (LAUNCH_PAN.out + LAUNCH_PAN.in), u = (at - e.startSeconds) / (e.endSeconds - e.startSeconds);
+    const q = Math.max(0, (u - lead) / (1 - lead));
+    const travel = u < lead ? 0.5 * (u / lead) ** 3 : 0.5 + 0.5 * (1 - Math.exp(-5 * q) * Math.cos(1.8 * Math.PI * q) * (1 - q ** 4));
+    const wrapped = -(travel - Math.floor(travel));
+    return wrapped === 0 ? 0 : wrapped;
+  }
   const half = (e.endSeconds - e.startSeconds) / 2, mid = e.startSeconds + half;
   return at < mid ? -(((at - e.startSeconds) / half) ** 3) : (1 - (at - mid) / half) ** 3;
 }
@@ -75,10 +94,14 @@ const nameTagSchema = z.object({
   tracking: faceTrackingSchema
 }).strict().refine((t) => t.endSeconds > t.startSeconds && t.tracking.enabled && !!t.tracking.faceId, "Name tags need an explicitly selected enabled face and a positive duration.");
 export {
+  LAUNCH_PAN,
+  LAUNCH_WIPE,
   ZOOM_EASINGS,
   flashEnvelopeSchema,
   flashOpacity,
   impactShake,
+  launchWipePanel,
+  launchWipeSeconds,
   monoSaturation,
   motionEffectFields,
   nameTagSchema,
