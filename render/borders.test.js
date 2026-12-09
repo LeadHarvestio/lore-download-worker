@@ -32,6 +32,19 @@ test("finds the Kick clip frame (edges and the logo bar) and recognises Kick", {
   near(result.rightPct, 16 / 1060 * 100, 1, "right");
 });
 
+test("crops all of Kick's logo where it stands over the picture, not just the bar under it", { timeout: 60_000 }, async () => {
+  // The video runs down to y=760 (into the logo, which spans y≈712–786 at 2×) and the logo is drawn over it, as in
+  // Kick's newer clips: the rows from 712 down still show the logo over moving video.
+  const file = make("kick-logo-over.mp4", ["-loop", "1", "-i", kickFrame, "-f", "lavfi", "-i", moving(1036, 736), "-filter_complex",
+    "[0:v]scale=1060:814,split=2[frame][logo0];[logo0]crop=240:80:70:710[logo];[frame][1:v]overlay=8:24:shortest=1[video];[video][logo]overlay=70:710[out]",
+    "-map", "[out]"]);
+  const result = await detectBorders(file, { durationSeconds: 6, width: 1060, height: 814 });
+  assert.ok(result?.kick, JSON.stringify(result));
+  // Everything from the top of the logo down goes.
+  assert.ok(result.bottomPct >= (814 - 712) / 814 * 100, `bottom ${result.bottomPct}% (want ≥ ${((814 - 712) / 814 * 100).toFixed(1)}%)`);
+  assert.ok(result.bottomPct <= (814 - 690) / 814 * 100, `not much more: ${result.bottomPct}%`);
+});
+
 test("leaves a clip without a frame alone", { timeout: 60_000 }, async () => {
   const file = make("plain.mp4", ["-f", "lavfi", "-i", moving(1080, 1920)]);
   assert.equal(await detectBorders(file, { durationSeconds: 6, width: 1080, height: 1920 }), null);
