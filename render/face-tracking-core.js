@@ -1,6 +1,7 @@
 // Generated from app shared/face-tracking.ts; keep smoothing/geometry in parity.
+// shared/face-tracking.ts
 import { z } from "zod";
-const facePointSchema = z.object({
+var facePointSchema = z.object({
   t: z.number().finite().min(0).max(1800),
   x: z.number().finite().min(0).max(1),
   y: z.number().finite().min(0).max(1),
@@ -9,7 +10,7 @@ const facePointSchema = z.object({
   confidence: z.number().finite().min(0).max(1),
   faceId: z.string().min(1).max(40)
 }).strict().refine((p) => p.x + p.w <= 1.001 && p.y + p.h <= 1.001, "Face bounds leave the source frame.");
-const faceTrackingSchema = z.object({
+var faceTrackingSchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(["autoFace", "selectedFace"]),
   zoom: z.number().finite().min(1).max(2.5),
@@ -28,7 +29,11 @@ const faceTrackingSchema = z.object({
     if (i && p.t <= value.track[i - 1].t) ctx.addIssue({ code: "custom", message: "Tracking times must strictly increase." });
   });
 });
-const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+function increasingTrack(points) {
+  const sorted = [...points].sort((a, b) => a.t - b.t);
+  return sorted.filter((p, i) => i === 0 || p.t > sorted[i - 1].t + 1e-6);
+}
+var clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 function preferredFace(tracks) {
   return tracks.filter((t) => t.length).map((track) => ({
     id: track[0].faceId,
@@ -150,10 +155,19 @@ function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
 }
 function pieceSource(source, transform) {
   if (!transform) return source;
-  const { follow, followFaceId, ...placement } = transform;
+  const { follow, followFaceId, split: _split, ...placement } = transform;
   const own = follow && followFaceId ? source.followTracks?.find((t) => t.faceId === followFaceId && t.enabled) : void 0;
   const tracking = own ?? (source.tracking && !follow ? { ...source.tracking, enabled: false } : source.tracking);
   return { ...source, ...placement, ...tracking ? { tracking } : {} };
+}
+function splitPaneSource(source, pane) {
+  const { tracking: _clipPath, ...manual } = source;
+  const own = pane.faceId ? source.followTracks?.find((t) => t.faceId === pane.faceId && t.enabled) : void 0;
+  return { ...manual, xPct: pane.xPct ?? 50, yPct: pane.yPct ?? 40, zoom: pane.zoom ?? 1, ...own ? { tracking: own } : {} };
+}
+function splitHeights(height, topPct) {
+  const top = Math.max(2, Math.round(height * topPct / 100 / 2) * 2);
+  return [top, height - top];
 }
 function trackedForegroundGeometry(sw, sh, width, height, layout, source, tracking, camera) {
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);
@@ -194,9 +208,12 @@ export {
   cameraAt,
   facePointSchema,
   faceTrackingSchema,
+  increasingTrack,
   pieceSource,
   preferredFace,
   smoothFaceTrack,
+  splitHeights,
+  splitPaneSource,
   steadyFaceTrack,
   trackedForegroundGeometry
 };

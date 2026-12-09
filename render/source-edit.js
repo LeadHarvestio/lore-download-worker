@@ -18,6 +18,12 @@ var affineTransformSchema = z.object({
 
 // shared/source-edit.ts
 var segmentDuration = (segment) => (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
+var splitPaneSchema = z2.object({
+  faceId: z2.string().min(1).max(40).optional(),
+  xPct: z2.number().finite().min(0).max(100).optional(),
+  yPct: z2.number().finite().min(0).max(100).optional(),
+  zoom: z2.number().finite().min(1).max(3).optional()
+}).strict();
 var sourceEditSchema = z2.object({
   version: z2.literal(2).optional(),
   segments: z2.array(z2.object({
@@ -36,10 +42,9 @@ var sourceEditSchema = z2.object({
       cropRightPct: z2.number().finite().min(0).max(40).optional(),
       cropTopPct: z2.number().finite().min(0).max(40).optional(),
       cropBottomPct: z2.number().finite().min(0).max(40).optional(),
-      // Keep the face-follow path on this piece at this piece's zoom (head lock).
       follow: z2.boolean().optional(),
-      // Whose face it follows: one of source.followTracks (each close-up keeps its own person).
-      followFaceId: z2.string().min(1).max(40).optional()
+      followFaceId: z2.string().min(1).max(40).optional(),
+      split: z2.object({ topPct: z2.number().finite().min(40).max(60), top: splitPaneSchema, bottom: splitPaneSchema }).strict().optional()
     }).strict().optional()
   }).strict()).min(1).max(40)
 }).strict().superRefine((edit, ctx) => {
