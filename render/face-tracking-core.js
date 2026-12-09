@@ -155,7 +155,7 @@ function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
 }
 function pieceSource(source, transform) {
   if (!transform) return source;
-  const { follow, followFaceId, split: _split, ...placement } = transform;
+  const { follow, followFaceId, split: _split, desktop: _desktop, ...placement } = transform;
   const own = follow && followFaceId ? source.followTracks?.find((t) => t.faceId === followFaceId && t.enabled) : void 0;
   const tracking = own ?? (source.tracking && !follow ? { ...source.tracking, enabled: false } : source.tracking);
   return { ...source, ...placement, ...tracking ? { tracking } : {} };

@@ -16,6 +16,7 @@ import { validateSourceEdit } from "./render/source-edit.js";
 import { probe as probeSource } from "./render/process.js";
 import { createThumbnailService } from "./render/thumbnails.js";
 import { detectBorders } from "./render/borders.js";
+import { detectFacecam } from "./render/facecam.js";
 import { createDownloadQueue } from "./download/queue.js";
 import { downloadErrorMessage } from "./download/errors.js";
 import { resolveTikTokVideoUrl } from "./download/tiktok.js";
@@ -498,7 +499,7 @@ app.get("/api/transcription-audio/:filename", auth, async function(req, res) {
 });
 
 app.get("/api/styles", auth, function(_req, res) {
-  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, zoomCurves: 1, steadyTracking: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, glance: API_KEY ? 1 : 0, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, segmentSplit: 1, sourceBorders: 1, filterLooks: 1, glow: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1, captionMotion: 1, personFollow: 1, impactShake: 1, launchTransitions: 1 } });
+  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, zoomCurves: 1, steadyTracking: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, glance: API_KEY ? 1 : 0, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, segmentSplit: 1, sourceBorders: 1, facecamDetect: 1, desktopLayout: 1, filterLooks: 1, glow: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1, captionMotion: 1, personFollow: 1, impactShake: 1, launchTransitions: 1 } });
 });
 
 app.get("/api/styles/fonts/:id", auth, function(req, res) {
@@ -669,7 +670,7 @@ async function processDownload(jobId, params) {
 
     // A platform frame around the video (Kick's clip frame, letterbox bars): the app crops it off by default.
     // Best effort; a failure here never fails the download.
-    var borders = null;
+    var borders = null, facecam = null;
     if (!isImage && duration > 0) {
       try {
         var dims = await execFileAsync("ffprobe", ["-v", "quiet", "-select_streams", "v:0", "-show_entries", "stream=width,height",
@@ -677,6 +678,9 @@ async function processDownload(jobId, params) {
         var wh = dims.stdout.trim().split(",").map(Number);
         borders = await detectBorders(outputPath, { durationSeconds: duration, width: wh[0], height: wh[1] });
         if (borders) console.log("[Download] Frame found: " + assetId + " " + JSON.stringify(borders));
+        // A desktop capture (a streamer's webcam box over their screen): the app offers the Desktop layouts.
+        facecam = await detectFacecam(outputPath, { width: wh[0], height: wh[1] });
+        if (facecam) console.log("[Download] Webcam box found: " + assetId + " " + JSON.stringify(facecam.cam));
       } catch (e) {
         console.warn("[Download] Frame check skipped: " + assetId + " - " + (e && e.message ? e.message : e));
       }
@@ -686,6 +690,7 @@ async function processDownload(jobId, params) {
       status: "completed",
       assetId: assetId,
       borders: borders,
+      facecam: facecam,
       downloadUrl: "/api/file/" + filename,
       filename: filename,
       fileSizeBytes: stats.size,

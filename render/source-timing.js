@@ -1,5 +1,5 @@
 // shared/source-edit.ts
-import { z as z2 } from "zod";
+import { z as z3 } from "zod";
 
 // shared/affine-transform.ts
 import { z } from "zod";
@@ -10,10 +10,38 @@ var affineTransformSchema = z.object({
   scaleY: z.number().finite().min(0.1).max(3).optional()
 }).strict();
 
+// shared/desktop-layout.ts
+import { z as z2 } from "zod";
+var DESKTOP_LAYOUTS = ["camTop", "overBlur", "square", "face"];
+var DESKTOP_LOOKS = ["border", "feather", "shadow", "rounded"];
+var DESKTOP_SIZES = ["small", "medium", "large"];
+var fraction = () => z2.number().finite().min(0).max(1);
+var sourceRectSchema = z2.object({ x: fraction(), y: fraction(), w: z2.number().finite().min(0.02).max(1), h: z2.number().finite().min(0.02).max(1) }).strict().refine((r) => r.x + r.w <= 1.001 && r.y + r.h <= 1.001, "The box must stay inside the frame.");
+var desktopShotSchema = z2.object({
+  layout: z2.enum(DESKTOP_LAYOUTS),
+  /** Cam on top: the cam full width, or in a box over the blurred screen. */
+  cam: z2.enum(["full", "box"]).optional(),
+  look: z2.enum(DESKTOP_LOOKS).optional(),
+  size: z2.enum(DESKTOP_SIZES).optional(),
+  blur: z2.enum(["subtle", "balanced", "strong"]).optional()
+}).strict();
+var desktopStyleSchema = z2.object({
+  /** The webcam box, as fractions of the source frame. */
+  cam: sourceRectSchema,
+  /** The screen part to show; by default the biggest part of the frame beside the cam. */
+  content: sourceRectSchema.optional(),
+  /** Where the face sits (centres the full-screen face). */
+  face: sourceRectSchema.optional(),
+  /** Every shot's framing unless the shot has its own (segment transform.desktop). */
+  shot: desktopShotSchema,
+  /** Mix: the Director grows the cam on big moments and cuts to the face on the biggest. */
+  mix: z2.boolean().optional()
+}).strict();
+
 // shared/source-edit.ts
 function segmentPlacement(transform) {
   if (!transform) return void 0;
-  const { follow: _follow, followFaceId: _face, split: _split, ...placement } = transform;
+  const { follow: _follow, followFaceId: _face, split: _split, desktop: _desktop, ...placement } = transform;
   return placement;
 }
 var segmentDuration = (segment) => (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
@@ -31,33 +59,34 @@ function applySegmentPlacementToAll(edit, index, defaults) {
     transform: { ...segment.transform, ...placement }
   })) };
 }
-var splitPaneSchema = z2.object({
-  faceId: z2.string().min(1).max(40).optional(),
-  xPct: z2.number().finite().min(0).max(100).optional(),
-  yPct: z2.number().finite().min(0).max(100).optional(),
-  zoom: z2.number().finite().min(1).max(3).optional()
+var splitPaneSchema = z3.object({
+  faceId: z3.string().min(1).max(40).optional(),
+  xPct: z3.number().finite().min(0).max(100).optional(),
+  yPct: z3.number().finite().min(0).max(100).optional(),
+  zoom: z3.number().finite().min(1).max(3).optional()
 }).strict();
-var sourceEditSchema = z2.object({
-  version: z2.literal(2).optional(),
-  segments: z2.array(z2.object({
-    instanceId: z2.string().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/).optional(),
-    outputStart: z2.number().finite().min(0).max(1800).optional(),
-    punchScale: z2.number().finite().min(1).max(1.15).optional(),
-    srcStart: z2.number().finite().min(0).max(1800),
-    srcEnd: z2.number().finite().positive().max(1800),
-    speed: z2.number().finite().min(0.25).max(4).optional(),
-    transform: z2.object({
+var sourceEditSchema = z3.object({
+  version: z3.literal(2).optional(),
+  segments: z3.array(z3.object({
+    instanceId: z3.string().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/).optional(),
+    outputStart: z3.number().finite().min(0).max(1800).optional(),
+    punchScale: z3.number().finite().min(1).max(1.15).optional(),
+    srcStart: z3.number().finite().min(0).max(1800),
+    srcEnd: z3.number().finite().positive().max(1800),
+    speed: z3.number().finite().min(0.25).max(4).optional(),
+    transform: z3.object({
       affine: affineTransformSchema.optional(),
-      xPct: z2.number().finite().min(0).max(100).optional(),
-      yPct: z2.number().finite().min(0).max(100).optional(),
-      zoom: z2.number().finite().min(1).max(3).optional(),
-      cropLeftPct: z2.number().finite().min(0).max(40).optional(),
-      cropRightPct: z2.number().finite().min(0).max(40).optional(),
-      cropTopPct: z2.number().finite().min(0).max(40).optional(),
-      cropBottomPct: z2.number().finite().min(0).max(40).optional(),
-      follow: z2.boolean().optional(),
-      followFaceId: z2.string().min(1).max(40).optional(),
-      split: z2.object({ topPct: z2.number().finite().min(40).max(60), top: splitPaneSchema, bottom: splitPaneSchema }).strict().optional()
+      xPct: z3.number().finite().min(0).max(100).optional(),
+      yPct: z3.number().finite().min(0).max(100).optional(),
+      zoom: z3.number().finite().min(1).max(3).optional(),
+      cropLeftPct: z3.number().finite().min(0).max(40).optional(),
+      cropRightPct: z3.number().finite().min(0).max(40).optional(),
+      cropTopPct: z3.number().finite().min(0).max(40).optional(),
+      cropBottomPct: z3.number().finite().min(0).max(40).optional(),
+      follow: z3.boolean().optional(),
+      followFaceId: z3.string().min(1).max(40).optional(),
+      split: z3.object({ topPct: z3.number().finite().min(40).max(60), top: splitPaneSchema, bottom: splitPaneSchema }).strict().optional(),
+      desktop: desktopShotSchema.optional()
     }).strict().optional()
   }).strict()).min(1).max(40)
 }).strict().superRefine((edit, ctx) => {
