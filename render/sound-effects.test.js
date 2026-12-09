@@ -84,3 +84,23 @@ test("full native export retains added sound when the original voice is muted", 
     assert.ok(Math.sqrt(silent / (.1 * 44100)) < .001, "muted source must remain silent before added sound");
   } finally { await fs.rm(dir, { recursive: true, force: true }); await fs.rm(cacheFile, { force: true }); }
 });
+
+test("a sound never ends on a hard cut: its last 80 ms fade to silence", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sfx-tail-"));
+  try {
+    // A tone at full level right up to its last sample: the worst case for an abrupt ending.
+    const tone = path.join(dir, "tone.wav");
+    await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=1", "-ac", "2", "-ar", "44100", tone]);
+    const args = [], sound = { ...effect, startSeconds: .2, trimStartSeconds: 0, durationSeconds: .6, volumeDb: 0 };
+    const r = await prepareSoundEffects({ effects: [sound], args, nextIndex: 0, duration: 1.2 }, async () => tone, async () => 1);
+    assert.match(r.filters[0], /afade=t=out:st=0\.520:d=0\.080/);
+    const { stdout } = await run("ffmpeg", ["-v", "error", ...args, "-filter_complex", r.filters.join(";"), "-map", `[${r.labels[0]}]`,
+      "-ac", "1", "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 1e8 });
+    const samples = new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
+    const peak = (from, to) => { let m = 0; for (let i = Math.round(from * 44100); i < Math.round(to * 44100); i++) m = Math.max(m, Math.abs(samples[i])); return m; };
+    const full = peak(.4, .6);
+    assert.ok(full > .1, `audible before the tail (${full})`);
+    assert.ok(peak(.795, .8) < full * .1, `nearly silent in its last 5 ms (${peak(.795, .8)} vs ${full})`);
+    assert.ok(peak(.75, .76) < peak(.7, .71), "it fades rather than stopping");
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
