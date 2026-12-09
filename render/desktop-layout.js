@@ -1,7 +1,7 @@
 // Generated from app shared/desktop-layout.ts; keep in parity (preview and render draw the same desktop frame).
 // shared/desktop-layout.ts
 import { z } from "zod";
-var DESKTOP_LAYOUTS = ["camTop", "overBlur", "square", "face"];
+var DESKTOP_LAYOUTS = ["camTop", "camOver", "overBlur", "square", "face"];
 var DESKTOP_LOOKS = ["border", "feather", "shadow", "rounded"];
 var DESKTOP_SIZES = ["small", "medium", "large"];
 var fraction = () => z.number().finite().min(0).max(1);
@@ -24,12 +24,16 @@ var desktopStyleSchema = z.object({
   /** Every shot's framing unless the shot has its own (segment transform.desktop). */
   shot: desktopShotSchema,
   /** Mix: the Director grows the cam on big moments and cuts to the face on the biggest. */
-  mix: z.boolean().optional()
+  mix: z.boolean().optional(),
+  /** The screen's size and position: zoom (1 = as framed) round a focus point (fractions of the screen part). */
+  screen: z.object({ zoom: z.number().finite().min(1).max(4), x: fraction(), y: fraction() }).strict().optional()
 }).strict();
+var SCREEN_DEFAULT = { zoom: 1, x: 0.5, y: 0.5 };
 var DESKTOP_MOVE = 0.45;
 var CAM_TOP_HEIGHT = { small: 0.36, medium: 0.42, large: 0.5 };
 var CAM_BOX_WIDTH = { small: 0.62, medium: 0.76, large: 0.9 };
 var SQUARE_BOX_WIDTH = { small: 0.36, medium: 0.46, large: 0.58 };
+var CAM_OVER_WIDTH = { small: 0.5, medium: 0.64, large: 0.8 };
 var BLUR_SIGMA = { subtle: 10, balanced: 18, strong: 30 };
 var OVER_BLUR_PUSH = 1.07;
 var FACE_PUSH = 1.12;
@@ -54,14 +58,20 @@ function atLeastAspect(rect, aspect, focusY) {
   const h = even(rect.w / aspect), y = rect.y + Math.floor(clamp(focusY * rect.h - h / 2, 0, rect.h - h) / 2) * 2;
   return { ...rect, y, h };
 }
-function centredCrop(rect, aspect) {
+function screenCrop(rect, screen = SCREEN_DEFAULT) {
+  const w = Math.min(rect.w, even(rect.w / screen.zoom)), h = Math.min(rect.h, even(rect.h / screen.zoom));
+  const cx = rect.x + screen.x * rect.w, cy = rect.y + screen.y * rect.h;
+  const x = rect.x + Math.floor(clamp(cx - w / 2 - rect.x, 0, rect.w - w) / 2) * 2, y = rect.y + Math.floor(clamp(cy - h / 2 - rect.y, 0, rect.h - h) / 2) * 2;
+  return { rect: { x, y, w, h }, fx: clamp((cx - x) / w, 0, 1), fy: clamp((cy - y) / h, 0, 1) };
+}
+function focusedCrop(rect, aspect, fx, fy) {
   if (Math.abs(rect.w / rect.h - aspect) < 1e-3) return rect;
   if (rect.w / rect.h > aspect) {
     const w = even(rect.h * aspect);
-    return { ...rect, x: rect.x + Math.floor((rect.w - w) / 4) * 2, w };
+    return { ...rect, x: rect.x + Math.floor(clamp(fx * rect.w - w / 2, 0, rect.w - w) / 2) * 2, w };
   }
   const h = even(rect.w / aspect);
-  return { ...rect, y: rect.y + Math.floor((rect.h - h) / 4) * 2, h };
+  return { ...rect, y: rect.y + Math.floor(clamp(fy * rect.h - h / 2, 0, rect.h - h) / 2) * 2, h };
 }
 var frameOfCrop = (s) => {
   const l = (s?.cropLeftPct ?? 0) / 100, r = (s?.cropRightPct ?? 0) / 100, t = (s?.cropTopPct ?? 0) / 100, b = (s?.cropBottomPct ?? 0) / 100;
@@ -75,7 +85,10 @@ function shotItems(c, input) {
   const focusX = face ? clamp((face.x + face.w / 2 - c.style.cam.x) / c.style.cam.w, 0, 1) : 0.5;
   const focusY = face ? clamp((face.y + face.h / 2 - c.style.cam.y) / c.style.cam.h, 0, 1) : 0.4;
   const camMin = H * CAM_TOP_HEIGHT.small, contentMin = H * (1 - CAM_TOP_HEIGHT.large);
-  const camBand = atLeastAspect(cam, W / camMin, focusY), contentBand = atLeastAspect(content, W / contentMin, 0.5);
+  const screen = screenCrop(content, c.style.screen);
+  const contentBand = atLeastAspect(screen.rect, W / contentMin, screen.fy);
+  const contentFx = clamp((screen.fx * screen.rect.w - (contentBand.x - screen.rect.x)) / contentBand.w, 0, 1);
+  const camBand = atLeastAspect(cam, W / camMin, focusY);
   const band = (key, src, pane, minH, anchor, fx = 0.5, fy = 0.5, kind = "band", blur) => ({ key, kind, src, from: pane, to: pane, alphaFrom: 1, alphaTo: 1, minH, anchor, focusX: fx, focusY: fy, ...blur ? { blur } : {} });
   const box = (key, src, rect, look) => ({ key, kind: "box", src, from: rect, to: rect, alphaFrom: 1, alphaTo: 1, ...look ? { look } : {} });
   const sigma = BLUR_SIGMA[shot.blur] * W / 1080;
@@ -83,18 +96,25 @@ function shotItems(c, input) {
   switch (shot.layout) {
     case "camTop": {
       const top = even(H * CAM_TOP_HEIGHT[shot.size]);
-      const below = band("content", contentBand, { y: top, h: H - top, z: 1 }, contentMin, "bottom");
+      const below = band("content", contentBand, { y: top, h: H - top, z: 1 }, contentMin, "bottom", contentFx);
       if (shot.cam === "full") return [below, band("cam", camBand, { y: 0, h: top, z: 1 }, camMin, "top", focusX, camFocusY)];
       const bw = W * CAM_BOX_WIDTH[shot.size], bh = bw * cam.h / cam.w, fit = Math.min(1, top * 0.86 / bh);
       const w = even(bw * fit), h = even(w * cam.h / cam.w);
       return [
-        band("topBlur", contentBand, { y: 0, h: top, z: 1 }, contentMin, "top", 0.5, 0.5, "blur", sigma),
+        band("topBlur", contentBand, { y: 0, h: top, z: 1 }, contentMin, "top", contentFx, 0.5, "blur", sigma),
         below,
         box("camBox", cam, { x: (W - w) / 2, y: (top - h) / 2, w, h }, shot.look)
       ];
     }
+    case "camOver": {
+      const w = even(W * CAM_OVER_WIDTH[shot.size]), h = even(w * cam.h / cam.w);
+      return [
+        band("content", contentBand, { y: 0, h: H, z: 1 }, contentMin, "bottom", contentFx),
+        box("camBox", cam, { x: (W - w) / 2, y: H * 0.12, w, h }, shot.look)
+      ];
+    }
     case "overBlur": {
-      const whole = px(c.frame ?? { x: 0, y: 0, w: 1, h: 1 }, sw, sh);
+      const whole = screenCrop(px(c.frame ?? { x: 0, y: 0, w: 1, h: 1 }, sw, sh), c.style.screen).rect;
       const w = even(W * OVER_BLUR_PUSH), h = even(w * whole.h / whole.w);
       return [
         band("screenBlur", whole, { y: 0, h: H, z: 1 }, H, "top", 0.5, 0.5, "blur", sigma),
@@ -105,7 +125,7 @@ function shotItems(c, input) {
       const side = even(W), top = (H - side) / 2;
       const w = even(W * SQUARE_BOX_WIDTH[shot.size]), h = even(w * cam.h / cam.w);
       return [
-        box("square", centredCrop(content, 1), { x: 0, y: top, w: side, h: side }),
+        box("square", focusedCrop(screen.rect, 1, screen.fx, screen.fy), { x: 0, y: top, w: side, h: side }),
         box("camBox", cam, { x: W * 0.05, y: Math.max(W * 0.05, top - h * 0.5), w, h }, shot.look)
       ];
     }
@@ -208,7 +228,7 @@ function shotFramingOf(style, transform) {
 }
 function desktopSeam(shot) {
   const s = withDefaults(shot);
-  return s.layout === "camTop" ? CAM_TOP_HEIGHT[s.size] : null;
+  return s.layout === "camTop" ? CAM_TOP_HEIGHT[s.size] : s.layout === "camOver" ? 0.62 : null;
 }
 function desktopSpans(style, edit) {
   if (!edit?.segments?.length) return [{ start: 0, end: Infinity, shot: style.shot, previous: null }];
@@ -229,6 +249,20 @@ function desktopSpanAt(spans, at) {
   return spans.find((s) => at >= s.start && at < s.end) ?? spans[spans.length - 1];
 }
 var glideProgress = (span, at) => clamp((at - span.start) / DESKTOP_MOVE, 0, 1);
+function screenItem(c, shot) {
+  return shotItems(c, shot).find((i) => i.key === "content" || i.key === "square" || i.key === "screen");
+}
+function panScreen(c, shot, start, dx, dy) {
+  const item = screenItem(c, shot);
+  if (!item) return start;
+  const rect = itemRect(item, 1, c.width), layout = withDefaults(shot).layout;
+  const base = layout === "overBlur" ? px(c.frame ?? { x: 0, y: 0, w: 1, h: 1 }, c.sw, c.sh) : px(c.style.content ?? defaultContent(c.style.cam), c.sw, c.sh);
+  const perPx = item.src.w / rect.w;
+  const visW = Math.min(item.src.w, c.width * perPx), visH = Math.min(item.src.h, c.height * perPx);
+  const x = clamp(start.x - dx * perPx / base.w, visW / 2 / base.w, 1 - visW / 2 / base.w);
+  const y = clamp(start.y - dy * perPx / base.h, visH / 2 / base.h, 1 - visH / 2 / base.h);
+  return { zoom: start.zoom, x: Math.round(x * 1e3) / 1e3, y: Math.round(y * 1e3) / 1e3 };
+}
 export {
   BORDER_WIDTH,
   CAM_TOP_HEIGHT,
@@ -239,6 +273,7 @@ export {
   FACE_PUSH,
   LOOK,
   OVER_BLUR_PUSH,
+  SCREEN_DEFAULT,
   SHADOW,
   defaultContent,
   desktopSeam,
@@ -256,6 +291,9 @@ export {
   itemRectExpression,
   lookMask,
   lookMaskExpression,
+  panScreen,
+  screenCrop,
+  screenItem,
   shotFramingOf,
   shotItems,
   shotTransition,

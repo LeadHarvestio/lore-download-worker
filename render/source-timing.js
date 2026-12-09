@@ -12,7 +12,7 @@ var affineTransformSchema = z.object({
 
 // shared/desktop-layout.ts
 import { z as z2 } from "zod";
-var DESKTOP_LAYOUTS = ["camTop", "overBlur", "square", "face"];
+var DESKTOP_LAYOUTS = ["camTop", "camOver", "overBlur", "square", "face"];
 var DESKTOP_LOOKS = ["border", "feather", "shadow", "rounded"];
 var DESKTOP_SIZES = ["small", "medium", "large"];
 var fraction = () => z2.number().finite().min(0).max(1);
@@ -35,7 +35,9 @@ var desktopStyleSchema = z2.object({
   /** Every shot's framing unless the shot has its own (segment transform.desktop). */
   shot: desktopShotSchema,
   /** Mix: the Director grows the cam on big moments and cuts to the face on the biggest. */
-  mix: z2.boolean().optional()
+  mix: z2.boolean().optional(),
+  /** The screen's size and position: zoom (1 = as framed) round a focus point (fractions of the screen part). */
+  screen: z2.object({ zoom: z2.number().finite().min(1).max(4), x: fraction(), y: fraction() }).strict().optional()
 }).strict();
 
 // shared/source-edit.ts

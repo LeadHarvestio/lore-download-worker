@@ -95,3 +95,14 @@ test("zoom effects (the intro slam) push into the whole desktop frame", { timeou
   assert.ok(camBottom(early) > H * .6, `pushed in at the start: the cam reaches ${camBottom(early)}`);
   assert.ok(Math.abs(camBottom(settled) - H * .36) <= 3, `settled: ${camBottom(settled)}`);
 });
+
+test("cam over screen: the screen fills the 9:16 frame behind the cam box; the screen can be sized", { timeout: 120_000 }, () => {
+  const [frame] = render(style({ layout: "camOver", size: "medium" }), undefined, [1]);
+  assert.equal(kind(at(frame, W / 2, H * .9)), "screen", "screen at the bottom");
+  assert.equal(kind(at(frame, 4, H * .5)), "screen", "screen at the side");
+  assert.equal(kind(at(frame, W / 2, H * .15)), "cam", "the cam box at the top");
+  // Zoomed into the cam corner of the frame (left, bottom): the cam fills most of the picture behind.
+  const zoomed = { desktop: { cam, shot: { layout: "camOver", size: "small" }, content: { x: 0, y: 0, w: 1, h: 1 }, screen: { zoom: 3, x: .2, y: .75 } } };
+  const [behind] = render(zoomed, undefined, [1]);
+  assert.equal(kind(at(behind, W / 2, H * .7)), "cam", "the zoomed screen shows the corner it was moved to");
+});
