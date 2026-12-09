@@ -4,6 +4,7 @@
 import { desktopStyleSchema, desktopShotSchema, shotTransition, itemRectExpression, itemRect, itemMaxSize, itemMoves,
   lookMaskExpression, frameOfCrop, desktopSpans as sharedSpans, desktopSpanAt, DESKTOP_MOVE, BORDER_WIDTH, SHADOW, LOOK } from "./desktop-layout.js";
 import { sourceVideoFilter } from "./video-filters.js";
+import { zoomExpression } from "./motion-effects.js";
 
 const even = n => Math.max(2, Math.round(n / 2) * 2);
 const num = n => Number(n.toFixed(4));
@@ -86,8 +87,27 @@ export function desktopShotGraph(context, items, input, output, tag, look, at) {
   out.push(`[${current}]format=yuv420p,setsar=1[${output}]`);
   return out.join(";");
 }
-/** The whole source framing for a desktop clip: [0:v] to [base]. `previewAt` (output seconds) renders one still. */
+/** The whole source framing for a desktop clip: [0:v] to [base]. `previewAt` (output seconds) renders one still.
+ * Zoom effects (the intro slam) push into the whole composed frame round their anchor, as the preview does. */
 export function desktopLayoutFilter(style, width, height, sw, sh, source, edit, previewAt) {
+  const zooms = (style.effects || []).filter(e => e.type === "zoom");
+  const framed = framedDesktop(style, width, height, sw, sh, source, edit, previewAt);
+  if (!zooms.length) return framed;
+  const time = previewAt === undefined ? "t" : String(previewAt);
+  // Big slams are capped so FFmpeg never makes a giant frame (those first frames sit under the intro's white flash).
+  const z = `min(${zoomExpression(zooms, time)},8192/${Math.max(width, height)})`;
+  let ax = ".5", ay = ".35";
+  for (const e of zooms) {
+    const active = `gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds})`;
+    ax = `if(${active},${e.anchor?.x ?? .5},${ax})`; ay = `if(${active},${e.anchor?.y ?? .35},${ay})`;
+  }
+  return framed.replace(/\[base\]$/, "[deskunzoomed]") +
+    `;[deskunzoomed]split=2[deskzc][deskzs];[deskzc]drawbox=c=black:t=fill[deskzcanvas];` +
+    `[deskzs]scale=w='max(${width},trunc(${width}*(${z})/2)*2)':h='max(${height},trunc(${height}*(${z})/2)*2)':eval=frame[deskzscaled];` +
+    `[deskzcanvas][deskzscaled]overlay=x='-(w-W)*(${ax})':y='-(h-H)*(${ay})':eval=frame[base]`;
+}
+
+function framedDesktop(style, width, height, sw, sh, source, edit, previewAt) {
   const desktop = desktopStyleSchema.parse(style.desktop);
   const context = { sw, sh, width, height, style: desktop, frame: frameOfCrop(source) };
   const spans = desktopSpans(style, edit);

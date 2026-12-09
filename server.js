@@ -54,6 +54,23 @@ app.post("/api/analyze/faces", auth, (req, res) => {
   try { res.status(202).json(faceAnalysis.enqueue(req.body.clipFilename, req.body.force === true, req.body.speakerFollow === true)); }
   catch (error) { res.status(400).json({ error: error.message }); }
 });
+// Find the webcam box in a clip downloaded before detection existed (or check it again). One at a time.
+let facecamBusy = false;
+app.post("/api/analyze/facecam", auth, async (req, res) => {
+  if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
+  const name = req.body?.clipFilename;
+  if (typeof name !== "string" || !/^[A-Za-z0-9_.-]+\.mp4$/i.test(name) || name.includes("..")) return res.status(400).json({ error: "Invalid source filename." });
+  const file = path.join(DOWNLOAD_DIR, name);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: "The original download is no longer on the render server." });
+  if (facecamBusy) return res.status(429).json({ error: "Already looking for a webcam in another clip. Try again in a moment." });
+  facecamBusy = true;
+  try {
+    const dims = await execFileAsync("ffprobe", ["-v", "quiet", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]);
+    const [width, height] = dims.stdout.trim().split(",").map(Number);
+    res.set("Cache-Control", "no-store").json({ facecam: await detectFacecam(file, { width, height }) });
+  } catch { res.status(500).json({ error: "Looking for the webcam failed." }); }
+  finally { facecamBusy = false; }
+});
 // Deep edit's quick look at a source: timestamped contact sheets and a loudness curve. One at a time.
 let glanceBusy = false;
 app.post("/api/analyze/glance", auth, async (req, res) => {
