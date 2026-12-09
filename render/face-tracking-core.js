@@ -148,6 +148,13 @@ function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
     return { t: i === count - 1 ? duration : Math.min(duration, i * step), x: clamp(v.x, 0, 1), y: clamp(v.y, 0, 1) };
   });
 }
+function pieceSource(source, transform) {
+  if (!transform) return source;
+  const { follow, followFaceId, ...placement } = transform;
+  const own = follow && followFaceId ? source.followTracks?.find((t) => t.faceId === followFaceId && t.enabled) : void 0;
+  const tracking = own ?? (source.tracking && !follow ? { ...source.tracking, enabled: false } : source.tracking);
+  return { ...source, ...placement, ...tracking ? { tracking } : {} };
+}
 function trackedForegroundGeometry(sw, sh, width, height, layout, source, tracking, camera) {
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);
   const left = source.cropLeftPct ?? 0, top = source.cropTopPct ?? 0;
@@ -187,6 +194,7 @@ export {
   cameraAt,
   facePointSchema,
   faceTrackingSchema,
+  pieceSource,
   preferredFace,
   smoothFaceTrack,
   steadyFaceTrack,

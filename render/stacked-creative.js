@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { prepareCreativeInputs } from "./creative.js";
 import { foregroundGeometry, sourceSettings } from "./framing.js";
-import { smoothFaceTrack, cameraAt, trackedForegroundGeometry } from "./face-tracking-core.js";
+import { smoothFaceTrack, cameraAt, trackedForegroundGeometry, pieceSource } from "./face-tracking-core.js";
+// A followed person's camera path, built once per path.
+const personCameras = new WeakMap();
+const personCamera = tracking => { let p = personCameras.get(tracking); if (!p) { p = smoothFaceTrack(tracking, Math.max(tracking.endSeconds, ...tracking.track.map(q => q.t), .1)); personCameras.set(tracking, p); } return p; };
 import { sourcePlaneRects, directorLayoutFilter, renameGraph } from "./director-layout.js";
 
 export function foregroundRect({ layout, width, height, sw, sh, source, edit, preparedSource, cameraPoints }, at) {
@@ -11,8 +14,12 @@ export function foregroundRect({ layout, width, height, sw, sh, source, edit, pr
     const start = edit.version === 2 ? segment.outputStart : cursor;
     cursor = start + (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
     if (at >= start && at < cursor) {
-      if (segment.transform) settings = { ...settings, ...segment.transform,
-        ...(settings.tracking && !segment.transform.follow ? { tracking: { ...settings.tracking, enabled: false } } : {}) };
+      if (segment.transform) {
+        const main = settings.tracking;
+        settings = pieceSource(settings, segment.transform);
+        // A close-up on another person follows that person's own path.
+        if (settings.tracking?.enabled && settings.tracking !== main) cameraPoints = personCamera(settings.tracking);
+      }
       break;
     }
   }

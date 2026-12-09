@@ -1,4 +1,5 @@
 import { layoutFilter } from "./framing.js";
+import { pieceSource } from "./face-tracking-core.js";
 
 export function segmentFramingFilter(layout, width, height, sw, sh, source, look, edit, previewAt,
   frame = (layout, w, h, sw, sh, settings, look, at, origin) => layoutFilter(layout, w, h, sw, sh, settings, look, at, false, origin),
@@ -12,12 +13,9 @@ export function segmentFramingFilter(layout, width, height, sw, sh, source, look
     cursor = start + (segment.srcEnd - segment.srcStart) / (segment.speed ?? 1);
     spans.push({ start, end: cursor, transform: segment.transform, punchScale: segment.punchScale });
   }
-  // "follow" is an instruction, not a source setting: it only decides whether the face path stays on.
-  const placement = ({ follow: _follow, ...transform }) => transform;
+  // "follow" / followFaceId are instructions, not source settings: they decide which face path stays on (pieceSource).
   const settings = span => {
-    const s = span.transform
-      ? { ...source, ...placement(span.transform), ...(source.tracking && !span.transform.follow ? { tracking: { ...source.tracking, enabled: false } } : {}) }
-      : source;
+    const s = span.transform ? pieceSource(source, span.transform) : source;
     return !dynamicPunch && span.punchScale !== undefined ? { ...s, zoom: Math.min(3,
       Math.max(s.zoom ?? 1, s.tracking?.enabled ? s.tracking.zoom : 1) * span.punchScale) } : s;
   };

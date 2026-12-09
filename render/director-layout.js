@@ -3,7 +3,7 @@ import { sourcePanesSchema, nameTagSchema } from "./director-motion.js";
 import { directorForegroundGeometry } from "./director-geometry.js";
 import { sourceSettings } from "./framing.js";
 import { sourceVideoFilter } from "./video-filters.js";
-import { smoothFaceTrack } from "./face-tracking-core.js";
+import { pieceSource, smoothFaceTrack } from "./face-tracking-core.js";
 import { trackExpression } from "./tracking-framing.js";
 import { segmentFramingFilter } from "./segment-framing.js";
 import { segmentAtOutput } from "./source-timing.js";
@@ -42,8 +42,7 @@ export function sourcePlaneRects(style, sw, sh, width, height, edit, at) {
   const segment = segmentAtOutput(edit, at)?.segment;
   const transform = segment?.transform;
   return paneDefinitions(style, height).map(pane => {
-    const { follow, ...placement } = transform || {};
-    let source = transform ? { ...pane.source, ...placement, ...(follow ? {} : { tracking: undefined }) } : pane.source;
+    let source = transform ? pieceSource(pane.source, transform) : pane.source;
     if (segment?.punchScale !== undefined) source = { ...source, zoom: Math.min(3,
       Math.max(source.zoom ?? 1, source.tracking?.enabled ? source.tracking.zoom : 1) * segment.punchScale) };
     const g = directorForegroundGeometry(sw, sh, width, pane.height, pane.mode, source, style.effects || [], at);
