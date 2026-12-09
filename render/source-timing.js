@@ -61,6 +61,7 @@ function applySegmentPlacementToAll(edit, index, defaults) {
     transform: { ...segment.transform, ...placement }
   })) };
 }
+var SPLIT_TOP_RANGE = [25, 75];
 var splitPaneSchema = z3.object({
   faceId: z3.string().min(1).max(40).optional(),
   xPct: z3.number().finite().min(0).max(100).optional(),
@@ -87,7 +88,7 @@ var sourceEditSchema = z3.object({
       cropBottomPct: z3.number().finite().min(0).max(40).optional(),
       follow: z3.boolean().optional(),
       followFaceId: z3.string().min(1).max(40).optional(),
-      split: z3.object({ topPct: z3.number().finite().min(40).max(60), top: splitPaneSchema, bottom: splitPaneSchema }).strict().optional(),
+      split: z3.object({ topPct: z3.number().finite().min(SPLIT_TOP_RANGE[0]).max(SPLIT_TOP_RANGE[1]), top: splitPaneSchema, bottom: splitPaneSchema }).strict().optional(),
       desktop: desktopShotSchema.optional()
     }).strict().optional()
   }).strict()).min(1).max(40)
@@ -223,6 +224,7 @@ function sourceItemIndex(id, edit) {
   return edit.version === 2 ? edit.segments.findIndex((segment) => segment.instanceId === suffix) : Number(suffix);
 }
 export {
+  SPLIT_TOP_RANGE,
   applySegmentPlacementToAll,
   asSourceInstances,
   moveSourceInstances,
