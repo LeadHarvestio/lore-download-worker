@@ -1,9 +1,13 @@
 // Curated native looks, not proprietary CapCut presets. No-op by default.
+// [brightness, contrast, saturation, sharpness, warmth, tint, fade]. tint: more red and less blue contrast (orange
+// highlights, teal shadows); fade lifts the blacks. Same table and math as the app's shared/video-filters.ts.
 export const VIDEO_FILTER_PRESETS = {
-  none: [0, 1, 1, 0, 0], clean: [.01, 1.07, 1.04, .35, 0],
-  vivid: [0, 1.1, 1.25, .25, 0], warm: [.01, 1.04, 1.08, 0, .06],
-  cool: [0, 1.06, 1.03, 0, -.06], cinematic: [-.015, 1.16, .85, .15, .02],
-  mono: [0, 1.1, 0, .2, 0],
+  none: [0, 1, 1, 0, 0, 0, 0], clean: [.01, 1.07, 1.04, .35, 0, 0, 0],
+  vivid: [0, 1.1, 1.25, .25, 0, 0, 0], punchy: [.015, 1.14, 1.35, .3, .01, 0, 0],
+  warm: [.01, 1.04, 1.08, 0, .06, 0, 0], cool: [0, 1.06, 1.03, 0, -.06, 0, 0],
+  cinematic: [-.015, 1.16, .85, .15, .02, 0, 0], tealOrange: [0, 1.08, 1.12, .15, .015, .12, 0],
+  moody: [-.02, .92, .8, 0, .02, .04, .07], mono: [0, 1.1, 0, .2, 0, 0, 0],
+  noir: [-.01, 1.35, 0, .3, 0, 0, 0],
 };
 export function videoFilterSettings(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("videoFilter must be an object.");
@@ -20,14 +24,18 @@ export function videoFilterSettings(value = {}) {
   return result;
 }
 export function sourceVideoFilter(value = {}) {
-  const p = videoFilterSettings(value), [b, c, s, sharp, warm] = VIDEO_FILTER_PRESETS[p.preset], a = p.strength;
+  const p = videoFilterSettings(value), [b, c, s, sharp, warm, tintBase, fadeBase] = VIDEO_FILTER_PRESETS[p.preset], a = p.strength;
+  const tint = tintBase * a || 0, fade = fadeBase * a || 0;
   const brightness = b * a + p.brightness, contrast = (1 + (c - 1) * a) * p.contrast;
   const saturation = (1 + (s - 1) * a) * p.saturation, sharpness = sharp * a + p.sharpness;
-  if (brightness === 0 && contrast === 1 && saturation === 1 && !(warm * a) && !sharpness) return "";
+  if (brightness === 0 && contrast === 1 && saturation === 1 && !(warm * a) && !sharpness && !tint && !fade) return "";
   // Version 2, shared with browser WebGL: full-range RGB throughout the look.
   // Brightness is additive, contrast is centered, warmth is a channel offset.
-  const lut = offset => `'clip((val-127.5)*${contrast}+127.5+${255 * offset},0,255)'`;
-  const filters = ["format=gbrp", `lutrgb=r=${lut(brightness + warm * a)}:g=${lut(brightness)}:b=${lut(brightness - warm * a)}`];
+  // Per channel: contrast (red up, blue down by tint), brightness and warmth, then the faded black lift.
+  const lut = (offset, k) => fade
+    ? `'clip(((val-127.5)*${contrast * (1 + k)}+127.5+${255 * offset})*${1 - fade}+${255 * fade},0,255)'`
+    : `'clip((val-127.5)*${contrast * (1 + k)}+127.5+${255 * offset},0,255)'`;
+  const filters = ["format=gbrp", `lutrgb=r=${lut(brightness + warm * a, tint)}:g=${lut(brightness, 0)}:b=${lut(brightness - warm * a, -tint)}`];
   if (saturation !== 1) {
     const weights = [.2126, .7152, .0722];
     const keys = [["rr","rg","rb"],["gr","gg","gb"],["br","bg","bb"]];
