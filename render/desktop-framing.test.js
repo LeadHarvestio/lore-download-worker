@@ -88,3 +88,10 @@ test("styles accept desktop settings and refuse bad ones", () => {
   assert.throws(() => resolveStyle("boxed_red", { desktop: { cam: { x: .9, y: 0, w: .3, h: .3 }, shot: { layout: "camTop" } } }));
   assert.throws(() => resolveStyle("boxed_red", { desktop: { cam, shot: { layout: "sideways" } } }));
 });
+
+test("zoom effects (the intro slam) push into the whole desktop frame", { timeout: 120_000 }, () => {
+  const slam = { type: "zoom", startSeconds: 0, endSeconds: .7, fromScale: 5, toScale: 1, easing: "slam", anchor: { x: .5, y: 0 } };
+  const [early, settled] = render({ ...style({ layout: "camTop", size: "small" }), effects: [slam] }, undefined, [.05, 1]);
+  assert.ok(camBottom(early) > H * .6, `pushed in at the start: the cam reaches ${camBottom(early)}`);
+  assert.ok(Math.abs(camBottom(settled) - H * .36) <= 3, `settled: ${camBottom(settled)}`);
+});
