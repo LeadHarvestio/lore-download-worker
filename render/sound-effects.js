@@ -45,7 +45,10 @@ export async function prepareSoundEffects({ effects = [], args, nextIndex, durat
     // Delay before reframing: FFmpeg 6 can drop leading silence if adelay sees
     // small repacketized frames. Duck the padded, output-time stream instead.
     const ducking = speechDuckingFilter(effect.voiceDucking, words, 0, duration);
-    filters.push(`[${input}:a]atrim=start=${effect.trimStartSeconds}:duration=${length},asetpts=PTS-STARTPTS,aformat=sample_rates=44100:channel_layouts=stereo,volume=${effect.volumeDb}dB,adelay=${Math.round(effect.startSeconds * 1000)}:all=1,aresample=async=1:first_pts=0,apad,atrim=duration=${duration}${ducking}[${label}]`);
+    // The last 80 ms fade out, so a sound whose saved tail was trimmed (or that the editor cut short) never ends on a
+    // hard cut; the editor preview fades the same way.
+    const fade = Math.min(.08, length), fadeAt = Math.max(0, length - fade);
+    filters.push(`[${input}:a]atrim=start=${effect.trimStartSeconds}:duration=${length},asetpts=PTS-STARTPTS,afade=t=out:st=${fadeAt.toFixed(3)}:d=${fade.toFixed(3)},aformat=sample_rates=44100:channel_layouts=stereo,volume=${effect.volumeDb}dB,adelay=${Math.round(effect.startSeconds * 1000)}:all=1,aresample=async=1:first_pts=0,apad,atrim=duration=${duration}${ducking}[${label}]`);
     labels.push(label);
   }
   return { labels, filters, nextIndex: index };
