@@ -10,9 +10,11 @@ import { segmentAtOutput } from "./source-timing.js";
 import { zoomExpression, validateMotionEffects } from "./motion-effects.js";
 import { affineFilter } from "./affine-transform.js";
 import { layoutFilter } from "./framing.js";
+import { desktopLayoutFilter, validateDesktop } from "./desktop-framing.js";
 
 export function validateDirectorLayout(style = {}) {
   validateMotionEffects(style);
+  validateDesktop(style, style.sourceEdit);
   if (style.sourcePanes !== undefined) sourcePanesSchema.parse(style.sourcePanes);
   if (style.nameTags !== undefined) {
     const tags = z.array(nameTagSchema).max(4).parse(style.nameTags);
@@ -112,6 +114,8 @@ function paneFilter(layout, width, height, sw, sh, settings, look, at, origin = 
 }
 
 export function directorLayoutFilter(style, width, height, sw, sh, source, edit, at, mask = false) {
+  // A desktop clip (webcam box over the screen) has its own framing; zooms and panes do not apply to it.
+  if (style.desktop) return desktopLayoutFilter(style, width, height, sw, sh, source, edit, at);
   const motion = style.effects?.some(e => e.type === "zoom") || edit?.segments.some(s => s.punchScale !== undefined);
   const frame = (layout, w, h, sw, sh, settings, look, at, origin) =>
     paneFilter(layout, w, h, sw, sh, settings, look, at, origin, style.effects || [], !style.sourcePanes, edit, mask);

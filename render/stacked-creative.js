@@ -61,7 +61,8 @@ export async function prepareStackedCreative(options, resolver) {
     sw: options.sourceWidth, sh: options.sourceHeight, source: options.source, edit: options.sourceEdit,
     preparedSource: sourceSettings(options.source),
     cameraPoints: options.source?.tracking?.enabled ? smoothFaceTrack(options.source.tracking, Math.max(options.source.tracking.endSeconds, ...options.source.tracking.track.map(point => point.t), .1)) : undefined };
-  const rectsAt = at => options.style.sourcePanes || options.style.effects?.some(e => e.type === "zoom") || options.sourceEdit?.segments.some(s => s.punchScale !== undefined)
+  // A desktop clip fills the frame with its own items: under-video layers stay hidden beneath it.
+  const rectsAt = at => options.style.desktop ? [{ x: 0, y: 0, w: options.width, h: options.height }] : options.style.sourcePanes || options.style.effects?.some(e => e.type === "zoom") || options.sourceEdit?.segments.some(s => s.punchScale !== undefined)
     ? sourcePlaneRects(options.style, options.sourceWidth, options.sourceHeight, options.width, options.height, options.sourceEdit, at)
       .map(rect => rect.w && rect.h ? rect : { x: -10000, y: -10000, w: 1, h: 1 })
     : [foregroundRect(geometry, at)];
@@ -78,7 +79,7 @@ export async function prepareStackedCreative(options, resolver) {
   const escaped = commandFile.replaceAll("\\", "\\\\").replaceAll("'", "'\\''").replaceAll(":", "\\:");
   const commandFilter = commands.length ? `sendcmd=f='${escaped}',` : "";
   const maskDuration = options.previewAt === undefined ? options.duration : 1;
-  const affineSource = options.source?.affine || options.sourceEdit?.segments.some(s => s.transform?.affine);
+  const affineSource = !options.style.desktop && options.source?.affine || options.sourceEdit?.segments.some(s => s.transform?.affine);
   const mask = affineSource
     ? `color=c=white:s=${options.sourceWidth}x${options.sourceHeight}:r=30:d=${maskDuration}[affinemaskinput];` +
       renameGraph(directorLayoutFilter({ ...options.style, videoFilter: {} }, options.width, options.height,
