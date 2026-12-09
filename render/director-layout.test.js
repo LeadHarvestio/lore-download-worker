@@ -199,3 +199,23 @@ test("Launch motion: the intro slams in from 5× and settles by 0.7 s; the push 
     assert.ok(zoomScale(push, .9) < 1.01 && zoomScale(push, 1.2) > 1.19, "still at the start, fast through the middle, settled after the ramp");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("follow everyone: each close-up follows its own person (followFaceId picks the path from source.followTracks)", async () => {
+  const person = (faceId, x) => ({ ...track(faceId, x), smoothing: "steady", endSeconds: 2,
+    track: Array.from({ length: 21 }, (_, i) => ({ t: i / 10, x, y: .3, w: .1, h: .2, confidence: .95, faceId })) });
+  const a = person("left", .2), b = person("right", .7);
+  const edit = { segments: [
+    { srcStart: 0, srcEnd: .7, speed: 1, transform: { xPct: 50, yPct: 50, zoom: 1, follow: true, followFaceId: "left" } },
+    { srcStart: .7, srcEnd: 1.4, speed: 1, transform: { xPct: 50, yPct: 50, zoom: 1, follow: true, followFaceId: "right" } }] };
+  validateStyleInput("boxed_red", { layout: "fill", sourceEdit: edit, source: { tracking: a, followTracks: [a, b] } });
+  assert.throws(() => validateStyleInput("boxed_red", { layout: "fill", source: { tracking: a, followTracks: [a, b, a, b, a] } }), "at most four people");
+  const dir = temp();
+  try {
+    const source = fixture(dir), style = resolveStyle("boxed_red", { layout: "fill", source: { tracking: a, followTracks: [a, b] } });
+    const output = encode(dir, source, directorLayoutFilter(style, 216, 384, 640, 360, style.source, edit), "everyone");
+    const left = await decoded(output, .4), right = await decoded(output, 1.1);
+    assert.ok(red(left.pixel(108, 200)), `first piece is on the left person: ${left.pixel(108, 200)}`);
+    const p = right.pixel(108, 200);
+    assert.ok(p[2] > 190 && p[0] < 70, `second piece is on the right person: ${p}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -1,5 +1,6 @@
 import { sourceVideoFilter } from "./video-filters.js";
 import { affineTransformSchema, affineFilter } from "./affine-transform.js";
+import { z } from "zod";
 import { faceTrackingSchema } from "./face-tracking-core.js";
 import { trackedLayoutFilter } from "./tracking-framing.js";
 // Keep source editing identical between style frames and finished MP4s.
@@ -9,6 +10,8 @@ export function sourceSettings(source = {}) {
   for (const key of Object.keys(source)) {
     if (key === "affine") { result.affine = affineTransformSchema.parse(source.affine); continue; }
     if (key === "tracking") { result.tracking = faceTrackingSchema.parse(source.tracking); continue; }
+    // One path per person a close-up follows; pieces pick theirs with followFaceId (see pieceSource).
+    if (key === "followTracks") { result.followTracks = z.array(faceTrackingSchema).max(4).parse(source.followTracks); continue; }
     if (!Object.hasOwn(result, key)) throw new Error(`Unknown source setting: ${key}`);
     const value = source[key];
     if (key === "muteAudio") {
