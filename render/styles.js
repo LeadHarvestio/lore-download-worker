@@ -101,6 +101,7 @@ export const PRESETS = {
 // Deep-merge user overrides (from the DB / UI) over a preset.
 import { sourceSettings } from "./framing.js";
 import { videoFilterSettings } from "./video-filters.js";
+import { glowSettings } from "./glow.js";
 import { validateDirectorLayout } from "./director-layout.js";
 import { validateAffineUsage } from "./affine-transform.js";
 // Keep catalog defaults compatible with older app schemas during worker-first
@@ -122,6 +123,7 @@ export function resolveStyle(presetId, overrides = {}) {
   result.source = sourceSettings(result.source);
   // Do not add fields to PRESETS: older published app schemas remain compatible.
   result.videoFilter = videoFilterSettings(result.videoFilter);
+  result.glow = glowSettings(result.glow);
   if (result.caption.enabled !== undefined && typeof result.caption.enabled !== "boolean")
     throw new Error("Caption enabled must be a boolean.");
   result.musicStartSeconds = result.musicStartSeconds ?? 0;

@@ -5,6 +5,7 @@ import path from "path";
 import { renderHeadlinePng, FONT_DIR } from "./headline.js";
 import { headlineOverlayX } from "./headline-position.js";
 import { buildAss } from "./captions.js";
+import { glowFilter } from "./glow.js";
 import { resolveStyle } from "./styles.js";
 import { validateSourceEdit, encodeSourceEdit, sourceEditDuration } from "./source-edit.js";
 import { muteVolumeFilter } from "./censorship.js";
@@ -164,8 +165,10 @@ export async function processClip(p) {
     preview ? directorLayoutFilter(style, width, height, info.width, info.height, source, p.sourceEdit, p.previewAt) : "[0:v]setsar=1[base]",
     ...creative.filters,
     ...tags.filters,
+    // Glow on the footage and its effects, before the headline and captions (text stays crisp).
+    ...(glowFilter(tags.label, "glowed", style.glow, width, height) ? [glowFilter(tags.label, "glowed", style.glow, width, height)] : []),
     `[1:v]format=rgba[hl]`,
-    `[${tags.label}][hl]overlay=x=${headlineOverlayX(style.headline, width, hl.width)}:y=${yTop}${enable}[withhl]`,
+    `[${glowFilter(tags.label, "glowed", style.glow, width, height) ? "glowed" : tags.label}][hl]overlay=x=${headlineOverlayX(style.headline, width, hl.width)}:y=${yTop}${enable}[withhl]`,
     `[withhl]ass='${esc(assPath)}':fontsdir='${esc(FONT_DIR)}',format=yuv420p[outv]`,
   ];
 
