@@ -15,10 +15,13 @@ export const BORDER_RULES = {
   minPct: .5, maxPct: 30, // ignore slivers; never crop more than this from one side
   darkEdge: 40, darkBar: 60,
   kickGreenShare: .002,  // share of a band's pixels in Kick green (#53FC18)
+  kickLogoRow: .004,     // a row of Kick's logo: this share of the row is logo green in most frames
+  kickLogoReach: .25,    // the logo is looked for in the bottom (or top) this share of the frame
   marginPct: .6,         // extra crop past a found edge (rounded corners, soft edges)
 };
 
-const isKickGreen = (r, g, b) => g > 200 && r < 140 && b < 110 && g - r > 90;
+// Kick's green (#53FC18), not pure video green (#00FF00, which test patterns and green screens use).
+const isKickGreen = (r, g, b) => g > 200 && r >= 35 && r < 140 && b < 110 && g - r > 90;
 
 /**
  * Pure analysis of sampled frames (RGB24, all w×h). Returns crop percentages of the source per side, whether the
@@ -55,10 +58,42 @@ export function analyseBorders(frames, w, h, rules = BORDER_RULES) {
     return { luma: count ? sum / count : 255, green: count ? green / count : 0 };
   };
   const bands = { top: band(0, w, 0, top), bottom: band(0, w, h - bottom, h), left: band(0, left, y0, y1), right: band(w - right, w, y0, y1) };
-  const kick = bands.bottom.green >= rules.kickGreenShare || bands.top.green >= rules.kickGreenShare;
+  // Kick's logo: green that stays put (the logo, not green in the stream). Per row, how much of it there is.
+  const logoRows = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    let count = 0;
+    for (let x = 0; x < w; x++) {
+      let seen = 0;
+      for (const f of frames) { const i = (y * w + x) * 3; if (isKickGreen(f[i], f[i + 1], f[i + 2])) seen++; }
+      if (seen >= n * .75) count++;
+    }
+    logoRows[y] = count / w;
+  }
+  const logoRow = y => logoRows[y] >= rules.kickLogoRow;
+  const logoNear = (from, to) => { for (let y = from; y < to; y++) if (logoRow(y)) return true; return false; };
+  const kick = bands.bottom.green >= rules.kickGreenShare || bands.top.green >= rules.kickGreenShare ||
+    logoNear(Math.floor(h * (1 - rules.kickLogoReach)), h) || logoNear(0, Math.ceil(h * rules.kickLogoReach));
+  // Kick's logo can stand taller than its bar, over the picture: crop up past every row that shows it (small gaps
+  // between its letters allowed). Also when the bar itself was not found still (a bar over a blurred copy of the video).
+  if (kick) {
+    const reach = (start, step, limit) => {
+      let edge = -1, gap = 0;
+      for (let y = start; step < 0 ? y >= limit : y < limit; y += step) {
+        if (logoRow(y)) { edge = y; gap = 0; } else if (edge >= 0 && ++gap > 3) break; else if (edge < 0 && Math.abs(y - start) > 4) break;
+      }
+      return edge;
+    };
+    const fromBottom = reach(h - 1 - bottom, -1, Math.floor(h * (1 - rules.kickLogoReach)));
+    const lowest = (() => { for (let y = h - 1; y >= h * (1 - rules.kickLogoReach); y--) if (logoRow(y)) return y; return -1; })();
+    // The logo's top: from the crop line up, or (no bar found) from the logo's own bottom row up.
+    const logoTop = fromBottom >= 0 ? fromBottom : !bottom && lowest >= 0 ? reach(lowest, -1, Math.floor(h * (1 - rules.kickLogoReach))) : -1;
+    if (logoTop >= 0) bottom = Math.max(bottom, h - logoTop);
+    const fromTop = reach(top, 1, Math.ceil(h * rules.kickLogoReach));
+    if (fromTop >= 0) top = Math.max(top, fromTop + 1);
+  }
   const keep = {
-    top: top && (bands.top.luma < rules.darkEdge || bands.top.green >= rules.kickGreenShare),
-    bottom: bottom && (bands.bottom.luma < rules.darkBar || bands.bottom.green >= rules.kickGreenShare),
+    top: top && (bands.top.luma < rules.darkEdge || bands.top.green >= rules.kickGreenShare || kick && logoNear(0, top)),
+    bottom: bottom && (bands.bottom.luma < rules.darkBar || bands.bottom.green >= rules.kickGreenShare || kick && logoNear(h - bottom, h)),
     left: left && bands.left.luma < rules.darkEdge,
     right: right && bands.right.luma < rules.darkEdge,
   };
