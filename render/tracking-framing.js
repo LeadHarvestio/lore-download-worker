@@ -20,7 +20,9 @@ export function trackedLayoutFilter(layout, width, height, sw, sh, settings, loo
   const tracking = settings.tracking;
   const geometry = trackedForegroundGeometry(sw, sh, width, height, layout, settings, tracking, { t: 0, x: .5, y: .5 });
   const { cropWidth: cw, cropHeight: ch, cropX, cropY, foregroundWidth: fw, foregroundHeight: fh } = geometry;
-  const zoom = Math.max(settings.zoom, tracking.zoom), vh = layout === "fill" ? height : Math.min(height, fh / zoom);
+  // Parity with trackedForegroundGeometry: blur fit keeps its sharp band covered; enlarged past the frame's height,
+  // the picture covers the whole frame.
+  const zoom = Math.max(settings.zoom, tracking.zoom), vh = layout === "fill" || fh >= height ? height : Math.min(height, fh / zoom);
   const duration = Math.max(tracking.endSeconds, ...tracking.track.map(p => p.t), .1);
   const camera = smoothFaceTrack(tracking, duration);
   const t = at === undefined ? origin ? `(t+${origin})` : "t" : String(at);

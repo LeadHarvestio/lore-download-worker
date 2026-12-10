@@ -45,7 +45,7 @@ export function sourcePlaneRects(style, sw, sh, width, height, edit, at) {
   const transform = segment?.transform;
   return paneDefinitions(style, height).map(pane => {
     let source = transform ? pieceSource(pane.source, transform) : pane.source;
-    if (segment?.punchScale !== undefined) source = { ...source, zoom: Math.min(3,
+    if (segment?.punchScale !== undefined) source = { ...source, zoom: Math.min(5,
       Math.max(source.zoom ?? 1, source.tracking?.enabled ? source.tracking.zoom : 1) * segment.punchScale) };
     const g = directorForegroundGeometry(sw, sh, width, pane.height, pane.mode, source, style.effects || [], at);
     const x = Math.max(0, Math.round(g.foregroundX)), y = Math.max(0, Math.round(g.foregroundY));
@@ -72,7 +72,7 @@ function paneFilter(layout, width, height, sw, sh, settings, look, at, origin = 
   for (const segment of edit?.segments || []) {
     const start = edit.version === 2 ? segment.outputStart : cursor;
     cursor = start + (segment.srcEnd-segment.srcStart)/(segment.speed ?? 1);
-    if (segment.punchScale !== undefined) punch = `if(gte(${time},${start})*lt(${time},${cursor}),${Math.min(3,baseZoom*segment.punchScale)/baseZoom},${punch})`;
+    if (segment.punchScale !== undefined) punch = `if(gte(${time},${start})*lt(${time},${cursor}),${Math.min(5,baseZoom*segment.punchScale)/baseZoom},${punch})`;
   }
   const pw = `max(2,round(${fw}*(${punch})/2)*2)`, ph = `max(2,round(${fh}*(${punch})/2)*2)`;
   let x = `W*${settings.xPct/100}-(${pw})/2`, y = `H*${settings.yPct/100}-(${ph})/2`;

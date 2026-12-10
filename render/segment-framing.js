@@ -16,7 +16,7 @@ export function segmentFramingFilter(layout, width, height, sw, sh, source, look
   // "follow" / followFaceId are instructions, not source settings: they decide which face path stays on (pieceSource).
   const settings = span => {
     const s = span.transform ? pieceSource(source, span.transform) : source;
-    return !dynamicPunch && span.punchScale !== undefined ? { ...s, zoom: Math.min(3,
+    return !dynamicPunch && span.punchScale !== undefined ? { ...s, zoom: Math.min(5,
       Math.max(s.zoom ?? 1, s.tracking?.enabled ? s.tracking.zoom : 1) * span.punchScale) } : s;
   };
   const rename = (graph, index, input, output) => graph.replace(/\[([^\]]+)\]/g, (_match, label) =>
