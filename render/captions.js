@@ -2,6 +2,7 @@ import { FONTS } from "./styles.js";
 import { createCanvas } from "@napi-rs/canvas";
 import { loadFonts } from "./headline.js";
 import { captionLineHeight, isLaunchCaptionAnimation, launchCaptionKeyframes } from "./caption-motion.js";
+import { assCenterDrop, assFontScale } from "./font-metrics.js";
 
 // "#RRGGBB" -> "&HBBGGRR&" (ASS inline override colour)
 function ass(hex) {
@@ -68,6 +69,11 @@ export function buildAss({ words, width, height, style }) {
   const font = FONTS[S.font];
   const family = font?.assFamily || font?.family || "Archivo Black";
   const fontSize = Math.round(width * S.sizePct / 100);
+  // Cue sizes are canvas (CSS px) sizes, as the preview draws them; libass needs them scaled to draw the same letters.
+  const assScale = assFontScale(font?.file);
+  const assSize = size => +(size * assScale).toFixed(1);
+  // …and placed where the preview puts them (libass centres a taller box on the same point).
+  const drop = assCenterDrop(font?.file);
   const outline = Math.max(0, +(width * S.outlinePct / 100).toFixed(1));
   const shadow = Math.max(0, +(width * S.shadowPct / 100).toFixed(1));
   const blur = Math.max(0, +(width * S.blurPct / 100).toFixed(2));
@@ -83,7 +89,7 @@ export function buildAss({ words, width, height, style }) {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${family},${fontSize},${assStyleColor(S.textColor)},${assStyleColor(S.textColor)},${assStyleColor(S.outlineColor)},${assStyleColor(S.shadowColor, "40")},0,0,0,0,100,100,0,0,1,${outline},${shadow},5,40,40,40,1`,
+    `Style: Default,${family},${assSize(fontSize)},${assStyleColor(S.textColor)},${assStyleColor(S.textColor)},${assStyleColor(S.outlineColor)},${assStyleColor(S.shadowColor, "40")},0,0,0,0,100,100,0,0,1,${outline},${shadow},5,40,40,40,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -112,7 +118,8 @@ export function buildAss({ words, width, height, style }) {
         : `\\move(${px},${+(py + dy[0]).toFixed(1)},${px},${+(py + dy[1]).toFixed(1)},0,${dur})`;
       for (const piece of pieces) {
       const dur = Math.max(0, Math.round((piece.to - piece.from) * 1000));
-      const pos = `\\an5${place(x, y, piece.dy, dur)}\\fs${fs}`;
+      const cy = +(y - drop * fs).toFixed(1);
+      const pos = `\\an5${place(x, cy, piece.dy, dur)}\\fs${assSize(fs)}`;
       const ms = Math.min(300, Math.max(40, Number(S.animationMs) || 100));
       const exit = Math.max(ms, Math.round((end - start) * 1000) - ms);
       const pop = launch ? piece.motion : S.pop === false || S.animation === "none" ? "" : S.animation === "reference"
@@ -128,7 +135,7 @@ export function buildAss({ words, width, height, style }) {
       }
       const softShadow = Math.max(0, width * (S.shadowBlurPct || 0) / 100);
       if (softShadow) {
-        const shadowPos = `\\an5${place(+(width / 2 + shadow).toFixed(1), +(height * S.yPct / 100 + shadow).toFixed(1), piece.dy, dur)}\\fs${fs}`;
+        const shadowPos = `\\an5${place(+(width / 2 + shadow).toFixed(1), +(cy + shadow).toFixed(1), piece.dy, dur)}\\fs${assSize(fs)}`;
         const shadowText = cue.words.map((cw, index) => `${index ? cw.breakBefore ? "\\N" : " " : ""}${cw.text}`).join("");
         const shadowPop = pop.replace(`\\blur${blur})`, `\\blur${softShadow})`);
         events.push(`Dialogue: 1,${t(piece.from)},${t(piece.to)},Default,,0,0,0,,{${shadowPos}\\blur${softShadow}${shadowPop}\\bord${outline}\\shad0\\1c${ass(S.shadowColor)}\\3c${ass(S.shadowColor)}\\1a&H40&\\3a&H40&}${shadowText}`);
