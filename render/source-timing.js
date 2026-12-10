@@ -62,11 +62,12 @@ function applySegmentPlacementToAll(edit, index, defaults) {
   })) };
 }
 var SPLIT_TOP_RANGE = [25, 75];
+var SOURCE_ZOOM_MAX = 5;
 var splitPaneSchema = z3.object({
   faceId: z3.string().min(1).max(40).optional(),
   xPct: z3.number().finite().min(0).max(100).optional(),
   yPct: z3.number().finite().min(0).max(100).optional(),
-  zoom: z3.number().finite().min(1).max(3).optional()
+  zoom: z3.number().finite().min(1).max(SOURCE_ZOOM_MAX).optional()
 }).strict();
 var sourceEditSchema = z3.object({
   version: z3.literal(2).optional(),
@@ -81,7 +82,7 @@ var sourceEditSchema = z3.object({
       affine: affineTransformSchema.optional(),
       xPct: z3.number().finite().min(0).max(100).optional(),
       yPct: z3.number().finite().min(0).max(100).optional(),
-      zoom: z3.number().finite().min(1).max(3).optional(),
+      zoom: z3.number().finite().min(1).max(SOURCE_ZOOM_MAX).optional(),
       cropLeftPct: z3.number().finite().min(0).max(40).optional(),
       cropRightPct: z3.number().finite().min(0).max(40).optional(),
       cropTopPct: z3.number().finite().min(0).max(40).optional(),
@@ -224,6 +225,7 @@ function sourceItemIndex(id, edit) {
   return edit.version === 2 ? edit.segments.findIndex((segment) => segment.instanceId === suffix) : Number(suffix);
 }
 export {
+  SOURCE_ZOOM_MAX,
   SPLIT_TOP_RANGE,
   applySegmentPlacementToAll,
   asSourceInstances,

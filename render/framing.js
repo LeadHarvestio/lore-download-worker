@@ -17,7 +17,7 @@ export function sourceSettings(source = {}) {
     if (key === "muteAudio") {
       if (typeof value !== "boolean") throw new Error("muteAudio must be a boolean.");
     } else if (typeof value !== "number" || !Number.isFinite(value) ||
-      value < (key === "zoom" ? 1 : 0) || value > (key === "zoom" ? 3 : key === "xPct" || key === "yPct" ? 100 : 40)) {
+      value < (key === "zoom" ? 1 : 0) || value > (key === "zoom" ? 5 : key === "xPct" || key === "yPct" ? 100 : 40)) {
       throw new Error(`Invalid source setting: ${key}`);
     }
     result[key] = value;

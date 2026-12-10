@@ -13,7 +13,7 @@ var facePointSchema = z.object({
 var faceTrackingSchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(["autoFace", "selectedFace"]),
-  zoom: z.number().finite().min(1).max(2.5),
+  zoom: z.number().finite().min(1).max(5),
   smoothness: z.number().finite().min(0).max(1),
   followSpeed: z.number().finite().min(0.5).max(2.5).optional(),
   // "steady": Launch's head lock path (zero-lag averaging, still when he is still). Without it, the classic spring.
@@ -50,11 +50,21 @@ function smoothFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   const dead = settings.deadZonePct / 100;
   const speed = clamp(settings.followSpeed ?? 1, 0.5, 2.5);
   const response = (0.18 + settings.smoothness * 0.65) / speed;
+  const cuts = new Set(faceTrackCuts(input));
+  let lastIndex = -1;
   for (let t = 0; t <= duration + 1e-5 && result.length < 600; t += step) {
     while (index + 1 < input.length && input[index + 1].t <= t) index++;
     const a = input[index], b = input[index + 1], age = t - a.t;
+    const cutHere = index !== lastIndex && cuts.has(a.t) && t >= a.t;
+    lastIndex = index;
+    const crossesCut = !!b && cuts.has(b.t);
     let target = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
-    if (b && b.t - a.t <= 1 && t >= a.t) {
+    if (cutHere && t >= input[0].t && t >= settings.startSeconds && t <= settings.endSeconds) {
+      previous = { ...target };
+      velocity.x = 0;
+      velocity.y = 0;
+    }
+    if (b && b.t - a.t <= 1 && t >= a.t && !crossesCut) {
       const f = clamp((t - a.t) / (b.t - a.t), 0, 1);
       target = { x: target.x + (b.x + b.w / 2 - target.x) * f, y: target.y + (b.y + b.h / 2 - target.y) * f };
     } else if (age > 0.8) {
@@ -79,6 +89,16 @@ function smoothFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   if (result.at(-1).t < duration) result[result.length - 1] = { ...result.at(-1), t: duration };
   return result;
 }
+function faceTrackCuts(points) {
+  const centre = (p) => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 });
+  const cuts = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = centre(points[i - 1]), b = centre(points[i]), dt = points[i].t - points[i - 1].t;
+    if (dt > 0.5) continue;
+    if (Math.hypot(b.x - a.x, b.y - a.y) > Math.min(0.35, 0.15 + 0.6 * dt)) cuts.push(points[i].t);
+  }
+  return cuts;
+}
 function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   const centre = (p) => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 });
   const raw = settings.track.filter((p) => p.confidence >= 0.5 && p.t <= duration).sort((a, b) => a.t - b.t);
@@ -99,26 +119,34 @@ function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   }
   if (!input.length) return [{ t: 0, ...manual }, { t: duration, ...manual }];
   const step = Math.max(1 / 30, duration / 599), count = Math.min(600, Math.floor(duration / step) + 1);
+  const cuts = faceTrackCuts(input);
+  const scene = (t) => {
+    let n = 0;
+    while (n < cuts.length && cuts[n] <= t + 1e-9) n++;
+    return n;
+  };
   let index = 0;
   const target = Array.from({ length: count }, (_, k) => {
     const t = Math.min(duration, k * step);
     if (t < input[0].t || t < settings.startSeconds || t > settings.endSeconds) return { ...manual };
     while (index + 1 < input.length && input[index + 1].t <= t) index++;
     const a = input[index], b = input[index + 1], ca = centre(a);
-    if (b && b.t - a.t <= 1) {
+    if (b && b.t - a.t <= 1 && scene(a.t) === scene(b.t)) {
       const f2 = clamp((t - a.t) / (b.t - a.t), 0, 1), cb = centre(b);
       return { x: ca.x + (cb.x - ca.x) * f2, y: ca.y + (cb.y - ca.y) * f2 };
     }
+    if (b && scene(a.t) !== scene(b.t)) return ca;
     const f = clamp((t - a.t - 0.8) / 0.7, 0, 1);
     return { x: ca.x + (manual.x - ca.x) * f, y: ca.y + (manual.y - ca.y) * f };
   });
+  const shotOf = Array.from({ length: count }, (_, k) => scene(Math.min(duration, k * step)));
   const gaussian = (values, sigma) => {
     const reach2 = Math.ceil(3 * sigma / step), weights = Array.from({ length: reach2 + 1 }, (_, k) => Math.exp(-((k * step) ** 2) / (2 * sigma * sigma)));
     return values.map((_, i) => {
       let w = 0, x = 0, y = 0;
       for (let k = -reach2; k <= reach2; k++) {
         const j = i + k;
-        if (j < 0 || j >= values.length) continue;
+        if (j < 0 || j >= values.length || shotOf[j] !== shotOf[i]) continue;
         const g = weights[Math.abs(k)];
         w += g;
         x += g * values[j].x;
@@ -132,7 +160,7 @@ function steadyFaceTrack(settings, duration, manual = { x: 0.5, y: 0.5 }) {
   const hold = Array(count).fill(null);
   for (let i = 0; i < count; ) {
     let j = i + 1, lo = { x: short[i].x, y: short[i].y }, hi = { ...lo };
-    while (j < count) {
+    while (j < count && shotOf[j] === shotOf[i]) {
       const p = short[j], nlo = { x: Math.min(lo.x, p.x), y: Math.min(lo.y, p.y) }, nhi = { x: Math.max(hi.x, p.x), y: Math.max(hi.y, p.y) };
       if (nhi.x - nlo.x > 2 * dead || nhi.y - nlo.y > 2 * dead) break;
       lo = nlo;
@@ -179,7 +207,7 @@ function trackedForegroundGeometry(sw, sh, width, height, layout, source, tracki
   const fit = layout === "fill" ? Math.max(width / cropWidth, height / cropHeight) : Math.min(width / cropWidth, height / cropHeight);
   const foregroundWidth = even(cropWidth * fit * zoom), foregroundHeight = even(cropHeight * fit * zoom);
   const focusX = (camera.x * sw - cropX) / cropWidth, focusY = (camera.y * sh - cropY) / cropHeight;
-  const viewportHeight = layout === "fill" ? height : Math.min(height, foregroundHeight / zoom);
+  const viewportHeight = layout === "fill" || foregroundHeight >= height ? height : Math.min(height, foregroundHeight / zoom);
   const minX = Math.min(0, width - foregroundWidth), maxX = Math.max(0, (width - foregroundWidth) / 2);
   const minY = (height - viewportHeight) / 2 + viewportHeight - foregroundHeight, maxY = (height - viewportHeight) / 2;
   const foregroundX = clamp(width / 2 - foregroundWidth * focusX, minX, maxX);
@@ -207,6 +235,7 @@ function cameraAt(track, t) {
 export {
   cameraAt,
   facePointSchema,
+  faceTrackCuts,
   faceTrackingSchema,
   increasingTrack,
   pieceSource,
