@@ -15,6 +15,8 @@ cv2.setNumThreads(1)
 MAX_DURATION = 180  # Explicit bounded work; never silently reduce evidence fps.
 # Dense tracking takes about half the source length on one core (41 s for 82 s): budget for the 180 s maximum.
 BUDGET = 150
+# Face scan and speaker model together, inside face-analysis.js's 330 s process limit.
+SPEAKER_DEADLINE = 310
 
 
 def analyze(filename, model, evidence_file=None, speakers=False):
@@ -115,11 +117,18 @@ def analyze(filename, model, evidence_file=None, speakers=False):
             if evidence_file:
                 os.remove(evidence_file)
             raise TimeoutError(f"Face analysis exceeded its {BUDGET}-second active budget. No partial result was accepted.")
-        speaker_evidence = None
+        speaker_evidence, speaker_error = None, None
         if speakers:
             from active_speaker import analyze_speakers
-            speaker_evidence = analyze_speakers(filename, evidence, duration, os.environ.get("ACTIVE_SPEAKER_MODEL_PATH", "/app/render/light-asd.onnx"))
+            # The speaker model gets the time left before the process limit (SPEAKER_DEADLINE seconds in all).
+            # When it fails or runs out of time, the face tracks still come back, with no speaker evidence.
+            try:
+                budget = max(30, SPEAKER_DEADLINE - (time.monotonic() - started))
+                speaker_evidence = analyze_speakers(filename, evidence, duration, os.environ.get("ACTIVE_SPEAKER_MODEL_PATH", "/app/render/light-asd.onnx"), budget=budget)
+            except Exception as error:  # noqa: BLE001 - reported, never fatal to the face scan
+                speaker_error = str(error)[:300]
         return {"tracks": compact, **({"speakerEvidence": speaker_evidence} if speakers else {}),
+                **({"speakerError": speaker_error} if speaker_error else {}),
                 "thumbnails": [{"faceId": k, "jpegBase64": v} for k, v in thumbnails.items() if k in ids],
                 "duration": duration, "analysisSeconds": round(time.monotonic() - started, 3),
                 "detector": "YuNet-2023mar/" + VERSION, "sampleFps": 10,

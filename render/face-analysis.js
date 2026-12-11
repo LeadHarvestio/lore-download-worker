@@ -24,7 +24,7 @@ export function createFaceAnalysisQueue(directory, isRendererBusy, onIdle = () =
      execute(process.env.PYTHON_BIN || "python3", [script, item.file, ...(candidate ? ["--evidence", item.evidence] : []),
       ...(item.speakers ? ["--speakers"] : [])], {
       // The dense tracker gets its own 150 s budget (plus start-up); the classic scan keeps 60 s.
-      timeout: item.speakers ? 240000 : candidate ? 170000 : 60000, maxBuffer: 5 * 1024 * 1024,
+      timeout: item.speakers ? 330000 : candidate ? 170000 : 60000, maxBuffer: 5 * 1024 * 1024,
       env: { ...process.env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" },
     }, (error, stdout, stderr) => {
       try {

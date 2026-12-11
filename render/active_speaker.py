@@ -12,7 +12,7 @@ import onnxruntime as ort
 from python_speech_features import mfcc
 
 
-def analyze_speakers(source, evidence, duration, model, shift_seconds=0, freeze_video=False):
+def analyze_speakers(source, evidence, duration, model, shift_seconds=0, freeze_video=False, budget=180):
     started = time.monotonic()
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-vn", "-t", str(duration),
                           "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
@@ -36,8 +36,8 @@ def analyze_speakers(source, evidence, duration, model, shift_seconds=0, freeze_
     def flush(group, final=False):
         if len(group) < 15:
             return
-        if time.monotonic() - started > 180:
-            raise TimeoutError("Speaker analysis exceeded its 180-second budget. No partial speaker result was accepted.")
+        if time.monotonic() - started > budget:
+            raise TimeoutError(f"Speaker analysis exceeded its {budget:.0f}-second budget. No partial speaker result was accepted.")
         start = int(round(group[0][0] * 100))
         count = min(int(round((group[-1][0] - group[0][0]) * 25)) + 1,
                     max(0, (len(features) - start) // 4))
@@ -111,8 +111,8 @@ def analyze_speakers(source, evidence, duration, model, shift_seconds=0, freeze_
             for key in list(groups):
                 if key not in live:
                     flush(groups.pop(key), True)
-            if time.monotonic() - started > 180:
-                raise TimeoutError("Speaker analysis exceeded its 180-second budget. No partial speaker result was accepted.")
+            if time.monotonic() - started > budget:
+                raise TimeoutError(f"Speaker analysis exceeded its {budget:.0f}-second budget. No partial speaker result was accepted.")
         for group in groups.values():
             flush(group, True)
     finally:
