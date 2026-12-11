@@ -26,6 +26,7 @@ import { orderRenderJobs } from "./render/priority.js";
 import { createFaceAnalysisQueue } from "./render/face-analysis.js";
 import { createScrubSpriteService } from "./render/scrub-sprites.js";
 import { glance, shotSheet } from "./render/glance.js";
+import { createLimiter } from "./render/limiter.js";
 import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 import { createEditProxyService } from "./render/edit-proxy.js";
 import { registerEditProxyRoutes } from "./render/edit-proxy-routes.js";
@@ -68,39 +69,36 @@ app.post("/api/analyze/borders", auth, async (req, res) => {
   } catch { res.status(500).json({ error: "Checking the frame failed." }); }
 });
 // Find the webcam box in a clip downloaded before detection existed (or check it again). One at a time.
-let facecamBusy = false;
+// One webcam search at a time; others wait their turn (up to 2 minutes) instead of failing.
+const facecamLimit = createLimiter({ concurrency: 1, maxQueue: 6, maxWaitMs: 120000 });
 app.post("/api/analyze/facecam", auth, async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
   const name = req.body?.clipFilename;
   if (typeof name !== "string" || !/^[A-Za-z0-9_.-]+\.mp4$/i.test(name) || name.includes("..")) return res.status(400).json({ error: "Invalid source filename." });
   const file = path.join(DOWNLOAD_DIR, name);
   if (!fs.existsSync(file)) return res.status(404).json({ error: "The original download is no longer on the render server." });
-  if (facecamBusy) return res.status(429).json({ error: "Already looking for a webcam in another clip. Try again in a moment." });
-  facecamBusy = true;
   try {
-    const dims = await execFileAsync("ffprobe", ["-v", "quiet", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]);
-    const [width, height] = dims.stdout.trim().split(",").map(Number);
-    res.set("Cache-Control", "no-store").json({ facecam: await detectFacecam(file, { width, height }) });
-  } catch { res.status(500).json({ error: "Looking for the webcam failed." }); }
-  finally { facecamBusy = false; }
+    const facecam = await facecamLimit.run(async () => {
+      const dims = await execFileAsync("ffprobe", ["-v", "quiet", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]);
+      const [width, height] = dims.stdout.trim().split(",").map(Number);
+      return detectFacecam(file, { width, height });
+    }, "Several clips are being checked for a webcam. Try again in a moment.");
+    res.set("Cache-Control", "no-store").json({ facecam });
+  } catch (error) { res.status(error.status === 429 ? 429 : 500).json({ error: error.status === 429 ? error.message : "Looking for the webcam failed." }); }
 });
-// Deep edit's quick look at a source: timestamped contact sheets and a loudness curve. One at a time.
-let glanceBusy = false;
+// Deep edit's quick look at a source (contact sheets, loudness) and its framing check frames: two at a time; more
+// Auto-edits from other people wait their turn (up to 2 minutes) instead of failing.
+const glanceLimit = createLimiter({ concurrency: 2, maxQueue: 8, maxWaitMs: 120000 });
+const GLANCE_BUSY = "Several Auto-edits are looking at clips right now. Try again in a moment.";
 app.post("/api/analyze/glance", auth, async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
-  if (glanceBusy) return res.status(429).json({ error: "Another Deep edit is looking at a clip. Try again in a moment." });
-  glanceBusy = true;
-  try { res.set("Cache-Control", "no-store").json(await glance(DOWNLOAD_DIR, req.body)); }
+  try { res.set("Cache-Control", "no-store").json(await glanceLimit.run(() => glance(DOWNLOAD_DIR, req.body), GLANCE_BUSY)); }
   catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "The quick look at this source failed." }); }
-  finally { glanceBusy = false; }
 });
 app.post("/api/analyze/shots", auth, async (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
-  if (glanceBusy) return res.status(429).json({ error: "Another Deep edit is looking at a clip. Try again in a moment." });
-  glanceBusy = true;
-  try { res.set("Cache-Control", "no-store").json(await shotSheet(DOWNLOAD_DIR, req.body)); }
+  try { res.set("Cache-Control", "no-store").json(await glanceLimit.run(() => shotSheet(DOWNLOAD_DIR, req.body), GLANCE_BUSY)); }
   catch (error) { res.status(error.status || 500).json({ error: error.status ? error.message : "The framing check frames could not be made." }); }
-  finally { glanceBusy = false; }
 });
 app.get("/api/analyze/faces/:jobId", auth, (req, res) => {
   if (!API_KEY) return res.status(503).json({ error: "Worker authentication is not configured." });
