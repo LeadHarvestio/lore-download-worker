@@ -39,7 +39,8 @@ test("authenticated worker advertises and executes source edits through its real
       "-f", "lavfi", "-i", "sine=frequency=800:duration=2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", path.join(dir, "test.mp4")]);
     const body = { jobId: "source_http_test", clipFilename: "test.mp4", headline: "TEST", highlightWords: [], words: [{ word: "TEST", start: 0, end: .4 }],
       stylePresetId: "boxed_red", styleOverrides: { layout: "fill" }, sourceEdit: { segments: [{ srcStart: .5, srcEnd: 1.5, speed: 1 }] } };
-    for (const sourceEdit of [{ segments: [{ srcStart: 0, srcEnd: 3 }] }, { segments: [{ srcStart: 0, srcEnd: 2, speed: 5 }] },
+    // Far past the 2 s video is refused (up to 2 s past is trimmed to it: see clamp-edit.test.js).
+    for (const sourceEdit of [{ segments: [{ srcStart: 0, srcEnd: 4.5 }] }, { segments: [{ srcStart: 0, srcEnd: 2, speed: 5 }] },
       { segments: [{ srcStart: 0, srcEnd: 1 }, { srcStart: .5, srcEnd: 2 }] }]) {
       assert.equal((await fetch(root + "/api/process", { method: "POST", headers, body: JSON.stringify({ ...body, sourceEdit }) })).status, 400);
     }
