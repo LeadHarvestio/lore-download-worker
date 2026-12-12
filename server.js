@@ -27,6 +27,7 @@ import { createFaceAnalysisQueue } from "./render/face-analysis.js";
 import { createScrubSpriteService } from "./render/scrub-sprites.js";
 import { glance, shotSheet } from "./render/glance.js";
 import { createLimiter } from "./render/limiter.js";
+import { faceScanMayStart, renderStartDecision } from "./render/render-scheduling.js";
 import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 import { createEditProxyService } from "./render/edit-proxy.js";
 import { registerEditProxyRoutes } from "./render/edit-proxy-routes.js";
@@ -37,7 +38,13 @@ app.use(express.json({ limit: "2mb" }));
 
 var API_KEY = process.env.API_KEY || "";
 var DOWNLOAD_DIR = process.env.DOWNLOAD_DIR || "/tmp/downloads";
-var faceAnalysis = createFaceAnalysisQueue(DOWNLOAD_DIR, () => activeProcesses > 0, () => startQueuedProcessJobs());
+// Renders come first: a face scan does not start while a render runs or waits (before, scans queued by several Deep
+// edits ran back to back and a render waited behind all of them).
+var faceAnalysis = createFaceAnalysisQueue(DOWNLOAD_DIR, () => !faceScanMayStart({ activeRenders: activeProcesses,
+  queuedRenders: processQueue.filter(id => processJobs.get(id)?.status === "queued").length }), () => startQueuedProcessJobs());
+// A render waits for a running face scan at most this long, then runs alongside it (a speaker scan can take 5 minutes).
+const RENDER_WAIT_FOR_FACE_SCAN_MS = Number(process.env.RENDER_WAIT_FOR_FACE_SCAN_MS || 45000);
+let renderWaitTimer;
 const faceTrackingInstalled = () => Boolean(API_KEY) && fs.existsSync(process.env.FACE_MODEL_PATH || "/app/render/yunet.onnx");
 const faceTrackingReady = () => process.env.ENABLE_FACE_TRACKING === "1" && faceTrackingInstalled();
 const speakerAnalysisInstalled = () => Boolean(API_KEY) && process.env.FACE_ANALYSIS_CANDIDATE === "1" &&
@@ -318,7 +325,17 @@ function scheduleProcessedFileCleanup(jobId, filenames) {
 
 function startQueuedProcessJobs() {
   processQueue = orderRenderJobs(processQueue, processJobs);
-  while (!faceAnalysis.active && activeProcesses < maxConcurrentProcesses && processQueue.length) {
+  if (processQueue.length) {
+    const decision = renderStartDecision({ faceScanActive: faceAnalysis.active, waitMs: RENDER_WAIT_FOR_FACE_SCAN_MS,
+      oldestQueuedAt: Math.min(...processQueue.map(id => processJobs.get(id)?.queuedAt ?? Date.now())) });
+    if (!decision.start) {
+      clearTimeout(renderWaitTimer);
+      renderWaitTimer = setTimeout(startQueuedProcessJobs, decision.retryInMs);
+      renderWaitTimer.unref?.();
+      return;
+    }
+  }
+  while (activeProcesses < maxConcurrentProcesses && processQueue.length) {
     const jobId = processQueue.shift();
     const job = processJobs.get(jobId);
     if (!job || job.status !== "queued") continue;
