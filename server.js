@@ -27,6 +27,7 @@ import { createFaceAnalysisQueue } from "./render/face-analysis.js";
 import { createScrubSpriteService } from "./render/scrub-sprites.js";
 import { glance, shotSheet } from "./render/glance.js";
 import { createLimiter } from "./render/limiter.js";
+import { clampSourceEditToDuration } from "./render/clamp-edit.js";
 import { faceScanMayStart, renderStartDecision } from "./render/render-scheduling.js";
 import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 import { createEditProxyService } from "./render/edit-proxy.js";
@@ -487,7 +488,10 @@ app.post("/api/process", auth, async function(req, res) {
     return res.status(404).json({ error: "Downloaded clip was not found on this worker." });
   }
   if (body.sourceEdit !== undefined) {
-    try { validateSourceEdit(body.sourceEdit, (await probeSource(clipPath)).duration); }
+    // A last piece ending up to 2 s past the downloaded file is trimmed to it (the app's stored length is rounded up).
+    try { const duration = (await probeSource(clipPath)).duration;
+      body.sourceEdit = clampSourceEditToDuration(body.sourceEdit, duration);
+      validateSourceEdit(body.sourceEdit, duration); }
     catch (error) { return res.status(400).json({ error: error.message }); }
     if (!Array.isArray(body.words)) return res.status(400).json({ error: "Source edits require saved output-time captions." });
   }

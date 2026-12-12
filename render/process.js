@@ -1,3 +1,4 @@
+import { clampSourceEditToDuration } from "./clamp-edit.js";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
@@ -71,7 +72,7 @@ export async function processClip(p) {
   try {
   let info = await probe(p.inputPath);
   if (p.sourceEdit !== undefined) {
-    const sourceEdit = validateSourceEdit(p.sourceEdit, info.duration);
+    const sourceEdit = validateSourceEdit(clampSourceEditToDuration(p.sourceEdit, info.duration), info.duration);
     const timingOnly = { ...(sourceEdit.version ? { version: sourceEdit.version } : {}), segments: sourceEdit.segments.map(({ srcStart, srcEnd, speed, instanceId, outputStart }) => ({ srcStart, srcEnd, speed, ...(sourceEdit.version === 2 ? { instanceId, outputStart } : {}) })) };
     const edited = await cache.acquire("source-instances-clock-v3", { original: await fileFingerprint(p.inputPath), sourceEdit: timingOnly }, "mp4",
       dest => encodeSourceEdit(p.inputPath, dest, sourceEdit, info.hasAudio, deadline));
