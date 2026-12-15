@@ -41,6 +41,7 @@ Railway worker for downloading source clips and rendering review-ready vertical 
 ## Runtime configuration
 
 - `API_KEY` — optional Bearer-token authentication for the `/api/*` routes. Set it in the worker's secret/environment settings.
+- `TIKTOK_COOKIES` — optional TikTok sign-in for posts TikTok shows only to signed-in users ("This post may not be comfortable for some audiences. Log in for access."). Export cookies.txt (Netscape format) from a browser signed in to TikTok, with an extension such as "Get cookies.txt LOCALLY", and paste the file's contents (or its base64) as the value. Only `tiktok.com` cookies are used; each download writes them to a private temporary file that is removed afterwards, and they are never logged. Use a spare TikTok account: downloads act as that account. Refresh the value when TikTok signs it out (the error then says the sign-in may have expired). `/api/styles` reports `tiktokSignIn: 1` when a usable value is set.
 - `PORT` — listening port; Railway supplies this automatically.
 - `DOWNLOAD_DIR` — temporary worker files, defaulting to `/tmp/downloads`.
 - `WHISPER_MODEL` — faster-whisper model name, defaulting to `base`.
