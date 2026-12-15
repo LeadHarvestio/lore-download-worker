@@ -36,11 +36,7 @@ export function sourceVideoFilter(value = {}) {
     ? `'clip(((val-127.5)*${contrast * (1 + k)}+127.5+${255 * offset})*${1 - fade}+${255 * fade},0,255)'`
     : `'clip((val-127.5)*${contrast * (1 + k)}+127.5+${255 * offset},0,255)'`;
   const filters = ["format=gbrp", `lutrgb=r=${lut(brightness + warm * a, tint)}:g=${lut(brightness, 0)}:b=${lut(brightness - warm * a, -tint)}`];
-  if (saturation !== 1) {
-    const weights = [.2126, .7152, .0722];
-    const keys = [["rr","rg","rb"],["gr","gg","gb"],["br","bg","bb"]];
-    filters.push("colorchannelmixer=" + keys.flatMap((row,i) => row.map((key,j) => `${key}=${weights[j]*(1-saturation)+(i===j?saturation:0)}`)).join(":"));
-  }
+  if (saturation !== 1) filters.push(...saturationMixers(saturation));
   const amount = Math.round(Math.min(1.5, Math.max(0, sharpness)) * 256);
   if (amount) {
     const matrix = `0 ${-amount} 0 ${-amount} ${256+4*amount} ${-amount} 0 ${-amount} 0`;
@@ -48,4 +44,17 @@ export function sourceVideoFilter(value = {}) {
   }
   filters.push("format=yuv420p");
   return filters.join(",") + ",";
+}
+
+// FFmpeg's colorchannelmixer refuses any weight outside [-2, 2], which a single mixer passes once saturation is
+// above about 2.08 (preset x slider can reach 2.7). Saturation matrices compose by multiplying (S(a)S(b) = S(ab)),
+// so a high value is split into equal steps that each stay inside the range.
+const SATURATION_STEP_MAX = 2;
+export function saturationMixers(saturation) {
+  const weights = [.2126, .7152, .0722];
+  const keys = [["rr","rg","rb"],["gr","gg","gb"],["br","bg","bb"]];
+  const steps = saturation > SATURATION_STEP_MAX ? Math.ceil(Math.log(saturation) / Math.log(SATURATION_STEP_MAX)) : 1;
+  const step = steps === 1 ? saturation : saturation ** (1 / steps);
+  const mixer = "colorchannelmixer=" + keys.flatMap((row,i) => row.map((key,j) => `${key}=${weights[j]*(1-step)+(i===j?step:0)}`)).join(":");
+  return Array(steps).fill(mixer);
 }
