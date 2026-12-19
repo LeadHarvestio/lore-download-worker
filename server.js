@@ -21,6 +21,7 @@ import { createDownloadQueue } from "./download/queue.js";
 import { downloadErrorMessage } from "./download/errors.js";
 import { resolveTikTokVideoUrl } from "./download/tiktok.js";
 import { tiktokCookieArgs, tiktokCookieText, tiktokLoginHint } from "./download/tiktok-cookies.js";
+import { sectionDownloadPlan, downloadTimeoutMessage } from "./download/section-download.js";
 import { livePreviewRecipe } from "./render/live-preview.js";
 import { FONT_DIR } from "./render/headline.js";
 import { orderRenderJobs } from "./render/priority.js";
@@ -878,6 +879,8 @@ async function downloadWithYtDlp(assetId, sourceUrl, startTrim, endTrim, maxDura
   var outputTemplate = path.join(DOWNLOAD_DIR, assetId + ".%(ext)s");
   var expectedMp4 = path.join(DOWNLOAD_DIR, assetId + ".mp4");
 
+  var plan = sectionDownloadPlan(startTrim, endTrim, maxDuration);
+  var ffmpegThreads = "-threads 2 -filter_threads 1 -filter_complex_threads 1";
   var args = [
     "-f", "bestvideo[height<=1080][vcodec^=avc]+bestaudio/best[height<=1080]/best",
     "--merge-output-format", "mp4",
@@ -885,7 +888,7 @@ async function downloadWithYtDlp(assetId, sourceUrl, startTrim, endTrim, maxDura
     "--retries", "3",
     "--socket-timeout", "30",
     "--no-warnings",
-    "--downloader-args", "ffmpeg_o:-threads 2 -filter_threads 1 -filter_complex_threads 1",
+    "--downloader-args", "ffmpeg_o:" + ffmpegThreads,
     "--postprocessor-args", "ffmpeg_o:-threads 2 -filter_threads 1 -filter_complex_threads 1",
     "-o", outputTemplate
   ];
@@ -899,13 +902,7 @@ async function downloadWithYtDlp(assetId, sourceUrl, startTrim, endTrim, maxDura
     args.push(...cookies.args);
   }
 
-  if (startTrim !== undefined && endTrim !== undefined && endTrim > startTrim) {
-    args.push("--download-sections", "*" + startTrim + "-" + endTrim);
-    args.push("--force-keyframes-at-cuts");
-  } else if (maxDuration && maxDuration < 600) {
-    args.push("--download-sections", "*0-" + maxDuration);
-    args.push("--force-keyframes-at-cuts");
-  }
+  args.push(...plan.sectionArgs);
 
   args.push(sourceUrl);
 
@@ -913,13 +910,13 @@ async function downloadWithYtDlp(assetId, sourceUrl, startTrim, endTrim, maxDura
 
   try {
     var result = await execFileAsync("yt-dlp", args, {
-      timeout: 300000,
+      timeout: plan.timeoutMs,
       maxBuffer: 10 * 1024 * 1024
     });
     if (result.stdout) console.log("[yt-dlp] stdout: " + result.stdout.slice(0, 500));
   } catch (err) {
     // A .part or partially written MP4 is not a successful download.
-    var message = downloadErrorMessage(err);
+    var message = downloadTimeoutMessage(err, plan) || downloadErrorMessage(err);
     throw new Error(isTikTokVideo ? tiktokLoginHint(message) : message);
   } finally {
     cookies.cleanup();

@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { downloadErrorMessage } from "./errors.js";
 import { tiktokLoginHint } from "./tiktok-cookies.js";
+import { sectionDownloadPlan, downloadTimeoutMessage } from "./section-download.js";
 
 const source = fs.readFileSync(new URL("../server.js", import.meta.url), "utf8");
 const start = source.indexOf("async function downloadWithYtDlp(");
@@ -15,7 +16,7 @@ function downloader({ execute, exists = false, resolve = async () => "https://ww
     path, URL, DOWNLOAD_DIR: "/tmp/test-downloads", console: { log() {} },
     fs: { existsSync: () => exists }, findOutputFile: () => null,
     resolveTikTokVideoUrl: resolve,
-    execFileAsync: execute, downloadErrorMessage,
+    execFileAsync: execute, downloadErrorMessage, sectionDownloadPlan, downloadTimeoutMessage,
     tiktokCookieArgs: () => cookies, tiktokLoginHint: message => tiktokLoginHint(message, cookies.args.length > 0),
   });
 }
@@ -71,4 +72,32 @@ test("TikTok sign-in cookies (TIKTOK_COOKIES) are passed to the extractor and re
   const run = downloader({ exists: true, resolve: async value => value, cookies: { args: ["--cookies", "/x"], cleanup() {} }, execute: async (_b, args) => { passed = args; return { stdout: "" }; } });
   await run("test", "https://x.com/creator/status/123");
   assert.equal(passed.includes("--cookies"), false);
+});
+
+test("the default 5-minute cap is copied, not re-encoded; only a real start trim re-encodes, with time for its length", async () => {
+  let passed, options;
+  const run = downloader({ exists: true, resolve: async value => value, execute: async (_binary, args, opts) => { passed = args; options = opts; return { stdout: "" }; } });
+  const section = () => passed[passed.indexOf("--download-sections") + 1];
+  await run("test", "https://x.com/creator/status/123", undefined, undefined, 300);
+  assert.equal(section(), "*0-300");
+  assert.equal(passed.includes("--force-keyframes-at-cuts"), false);
+  assert.equal(options.timeout, 300000);
+  await run("test", "https://x.com/creator/status/123", 0, 90);
+  assert.equal(section(), "*0-90");
+  assert.equal(passed.includes("--force-keyframes-at-cuts"), false);
+  await run("test", "https://x.com/creator/status/123", 30, 60);
+  assert.equal(passed.includes("--force-keyframes-at-cuts"), true);
+  assert.equal(options.timeout, 300000);
+  await run("test", "https://x.com/creator/status/123", 30, 150);
+  assert.equal(section(), "*30-150");
+  assert.equal(options.timeout, 570000); // capped under the app's 10-minute wait
+  await run("test", "https://x.com/creator/status/123");
+  assert.equal(passed.includes("--download-sections"), false);
+  const killed = downloader({ exists: true, resolve: async value => value, execute: async () => {
+    throw { killed: true, signal: "SIGTERM", stderr: "frame= 3206 fps= 12 q=31.0 size= 44288kB time=00:00:52.66 bitrate=6889.3kbits/s speed=0.203x" }; } });
+  await assert.rejects(killed("test", "https://x.com/creator/status/123", undefined, undefined, 300), error => {
+    assert.match(error.message, /took longer than 5 minutes/);
+    assert.doesNotMatch(error.message, /frame=|bitrate/);
+    return true;
+  });
 });
