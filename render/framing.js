@@ -3,6 +3,7 @@ import { affineTransformSchema, affineFilter } from "./affine-transform.js";
 import { z } from "zod";
 import { faceTrackingSchema } from "./face-tracking-core.js";
 import { trackedLayoutFilter } from "./tracking-framing.js";
+const PAN_MIN = -700, PAN_MAX = 800;
 // Keep source editing identical between style frames and finished MP4s.
 export function sourceSettings(source = {}) {
   if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("source must be an object.");
@@ -17,7 +18,9 @@ export function sourceSettings(source = {}) {
     if (key === "muteAudio") {
       if (typeof value !== "boolean") throw new Error("muteAudio must be a boolean.");
     } else if (typeof value !== "number" || !Number.isFinite(value) ||
-      value < (key === "zoom" ? 1 : 0) || value > (key === "zoom" ? 5 : key === "xPct" || key === "yPct" ? 100 : 40)) {
+      // The picture's centre may pass the frame (-700–800 %) so a wide shot slides edge to edge (widePan).
+      value < (key === "zoom" ? 1 : key === "xPct" || key === "yPct" ? PAN_MIN : 0) ||
+      value > (key === "zoom" ? 5 : key === "xPct" || key === "yPct" ? PAN_MAX : 40)) {
       throw new Error(`Invalid source setting: ${key}`);
     }
     result[key] = value;

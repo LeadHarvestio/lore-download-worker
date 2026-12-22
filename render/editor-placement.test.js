@@ -12,7 +12,9 @@ import { processClip } from "./process.js";
 
 test("position normalizes to center; both axes validate without changing old catalog defaults", () => {
   assert.equal(sourceSettings().xPct, 50);
-  for (const invalid of [{ xPct: -1 }, { yPct: 101 }, { xPct: NaN }]) assert.throws(() => sourceSettings(invalid));
+  // The centre may pass the frame (widePan: -700–800 %) so a wide shot slides edge to edge; past that it is refused.
+  for (const invalid of [{ xPct: -701 }, { yPct: 801 }, { xPct: NaN }]) assert.throws(() => sourceSettings(invalid));
+  assert.equal(sourceSettings({ xPct: -1, yPct: 101 }).xPct, -1);
   assert.match(layoutFilter("blurfit", 1080, 1920, 320, 180, { xPct: 60, yPct: 30 }), /x=W\*0.6-w\/2:y=H\*0.3-h\/2/);
   assert.match(layoutFilter("fill", 1080, 1920, 320, 180, { yPct: 30 }), /shortest=1/);
   assert.equal(PRESETS.boxed_red.source.xPct, undefined, "old clients can consume catalog defaults");

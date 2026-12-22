@@ -63,6 +63,20 @@ function applySegmentPlacementToAll(edit, index, defaults) {
 }
 var SPLIT_TOP_RANGE = [25, 75];
 var SOURCE_ZOOM_MAX = 5;
+var SOURCE_PAN_LIMITS = [-700, 800];
+function sourcePanRange(foregroundWidth, foregroundHeight, frameWidth, frameHeight) {
+  const axis = (size, frame) => {
+    const half = frame > 0 ? 50 * size / frame : 50;
+    return [Math.max(SOURCE_PAN_LIMITS[0], Math.min(0, 100 - half)), Math.min(SOURCE_PAN_LIMITS[1], Math.max(100, half))];
+  };
+  const [xMin, xMax] = axis(foregroundWidth, frameWidth), [yMin, yMax] = axis(foregroundHeight, frameHeight);
+  return { xMin, xMax, yMin, yMax };
+}
+function sourcePanRangeForAspect(sourceAspect, layout, zoom = 1, frameWidth = 1080, frameHeight = 1920) {
+  const width = sourceAspect > 0 ? sourceAspect : 16 / 9;
+  const fit = (layout === "fill" ? Math.max(frameWidth / width, frameHeight) : Math.min(frameWidth / width, frameHeight)) * Math.max(1, zoom || 1);
+  return sourcePanRange(width * fit, fit, frameWidth, frameHeight);
+}
 var splitPaneSchema = z3.object({
   faceId: z3.string().min(1).max(40).optional(),
   xPct: z3.number().finite().min(0).max(100).optional(),
@@ -80,8 +94,8 @@ var sourceEditSchema = z3.object({
     speed: z3.number().finite().min(0.25).max(4).optional(),
     transform: z3.object({
       affine: affineTransformSchema.optional(),
-      xPct: z3.number().finite().min(0).max(100).optional(),
-      yPct: z3.number().finite().min(0).max(100).optional(),
+      xPct: z3.number().finite().min(SOURCE_PAN_LIMITS[0]).max(SOURCE_PAN_LIMITS[1]).optional(),
+      yPct: z3.number().finite().min(SOURCE_PAN_LIMITS[0]).max(SOURCE_PAN_LIMITS[1]).optional(),
       zoom: z3.number().finite().min(1).max(SOURCE_ZOOM_MAX).optional(),
       cropLeftPct: z3.number().finite().min(0).max(40).optional(),
       cropRightPct: z3.number().finite().min(0).max(40).optional(),
@@ -225,6 +239,7 @@ function sourceItemIndex(id, edit) {
   return edit.version === 2 ? edit.segments.findIndex((segment) => segment.instanceId === suffix) : Number(suffix);
 }
 export {
+  SOURCE_PAN_LIMITS,
   SOURCE_ZOOM_MAX,
   SPLIT_TOP_RANGE,
   applySegmentPlacementToAll,
@@ -240,6 +255,8 @@ export {
   sourceInstances,
   sourceItemId,
   sourceItemIndex,
+  sourcePanRange,
+  sourcePanRangeForAspect,
   srcToOut,
   srcToOutputs,
   validateSourceEdit
