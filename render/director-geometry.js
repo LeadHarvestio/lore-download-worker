@@ -37,6 +37,11 @@ function directorForegroundGeometry(sw, sh, width, height, layout, source, effec
   const scale = zoomScale(zoom, at);
   const newW = Math.max(2, Math.trunc(geometry.foregroundWidth * scale / 2) * 2);
   const newH = Math.max(2, Math.trunc(geometry.foregroundHeight * scale / 2) * 2);
+  if (zoom.anchorSpace === "frame") {
+    const ax = width * (zoom.anchor?.x ?? 0.5), ay = height * (zoom.anchor?.y ?? 0.35);
+    const fx = ax - (ax - geometry.foregroundX) * newW / geometry.foregroundWidth, fy = ay - (ay - geometry.foregroundY) * newH / geometry.foregroundHeight;
+    return { ...geometry, foregroundWidth: newW, foregroundHeight: newH, foregroundX: fx, foregroundY: fy, centerX: fx + newW / 2, centerY: fy + newH / 2 };
+  }
   return {
     ...geometry,
     foregroundWidth: newW,

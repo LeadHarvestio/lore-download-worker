@@ -90,7 +90,11 @@ function paneFilter(layout, width, height, sw, sh, settings, look, at, origin = 
   let ax = ".5", ay = ".35";
   for (const e of zooms) {
     const active = `gte(${time},${e.startSeconds})*lt(${time},${e.endSeconds})`;
-    ax = `if(${active},${e.anchor.x},${ax})`; ay = `if(${active},${e.anchor.y},${ay})`;
+    // anchorSpace "frame": the anchor is a point of the finished frame, kept still while zooming (as a fraction of the
+    // picture, that's the share of the picture left of that point). Otherwise it's a point of the whole picture.
+    const fx = e.anchorSpace === "frame" ? `((${width * e.anchor.x})-(${x}))/(${pw})` : e.anchor.x;
+    const fy = e.anchorSpace === "frame" ? `((${height * e.anchor.y})-(${y}))/(${ph})` : e.anchor.y;
+    ax = `if(${active},${fx},${ax})`; ay = `if(${active},${fy},${ay})`;
   }
   const crop = `crop=${cw}:${ch}:${cx}:${cy}`;
   const background = layout === "blurfit" && !mask

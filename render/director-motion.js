@@ -15,6 +15,10 @@ const motionEffectFields = {
   toScale: z.number().finite().min(1).max(5).optional(),
   easing: z.enum(ZOOM_EASINGS).optional(),
   anchor: z.object({ x: unit(), y: unit() }).strict().optional(),
+  /** "frame": the anchor is a point of the finished frame, which stays put while zooming (needs the render server's
+   * frameZoomAnchor). Without it, the anchor is a point of the whole source picture, which in Full screen (about
+   * 3.2× wider than the frame) pushed a centred person off to the side. */
+  anchorSpace: z.literal("frame").optional(),
   // Zoom: how long the move takes (a slow push over the whole piece); default 0.25 s.
   // Mono: how long the colour takes to drain to black and white.
   rampSeconds: z.number().finite().min(0.05).max(60).optional(),
@@ -23,7 +27,7 @@ const motionEffectFields = {
   shape: z.enum(["impact", "launch"]).optional()
 };
 function validMotionFields(e) {
-  return (e.shape === void 0 || e.shape === "impact" && e.type === "shake" || e.shape === "launch" && (e.type === "wipe" || e.type === "pan")) && (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0);
+  return (e.shape === void 0 || e.shape === "impact" && e.type === "shake" || e.shape === "launch" && (e.type === "wipe" || e.type === "pan")) && (e.rampSeconds === void 0 || e.type === "zoom" || e.type === "mono") && (e.type === "flash" || e.blend === void 0 && e.envelope === void 0) && (e.type !== "zoom" || e.easing === "slam" || Math.max(e.fromScale ?? 1, e.toScale ?? 1) <= 1.5) && (e.type === "zoom" ? e.fromScale !== void 0 && e.toScale !== void 0 && e.easing !== void 0 && e.anchor !== void 0 : e.fromScale === void 0 && e.toScale === void 0 && e.easing === void 0 && e.anchor === void 0 && e.anchorSpace === void 0);
 }
 function flashOpacity(e, at) {
   if (at < e.startSeconds || at >= e.endSeconds) return 0;
