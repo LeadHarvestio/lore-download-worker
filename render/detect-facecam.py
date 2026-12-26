@@ -128,11 +128,13 @@ def find_box(v, h, face, rules=RULES):
     return best
 
 
-def pick_face(detections, frames, width):
-    """The face that is there most of the time and does not move: the webcam's. Detections: per frame [(x,y,w,h,conf)]."""
+def pick_faces(detections, frames, width):
+    """Every face seen, most present first (detections: per frame [(x,y,w,h,conf)]), each with its usual box, presence and
+    drift. The webcam's face is there most of the time and does not move, but in a reaction clip the video being watched
+    can have a face on screen just as long (bigger and moving), so the caller checks each in turn."""
     points = [(i, d) for i, ds in enumerate(detections) for d in ds]
     if not points:
-        return None
+        return []
     groups = []
     for i, d in points:
         cx, cy = d[0] + d[2] / 2, d[1] + d[3] / 2
@@ -149,8 +151,13 @@ def pick_face(detections, frames, width):
         centers = arr[:, :2] + arr[:, 2:4] / 2
         drift = float(np.median(np.linalg.norm(centers - (box[:2] + box[2:4] / 2), axis=1))) / width
         return {"box": box, "presence": len({i for i, _ in g["items"]}) / frames, "drift": drift}
-    ranked = sorted((summary(g) for g in groups), key=lambda s: (s["presence"], -s["drift"]), reverse=True)
-    return ranked[0]
+    return sorted((summary(g) for g in groups), key=lambda s: (s["presence"], -s["drift"]), reverse=True)
+
+
+def pick_face(detections, frames, width):
+    """The most present face (kept for callers that want one)."""
+    ranked = pick_faces(detections, frames, width)
+    return ranked[0] if ranked else None
 
 
 def analyse(grays, detections, rules=RULES):
@@ -160,16 +167,25 @@ def analyse(grays, detections, rules=RULES):
     height, width = grays[0].shape
     if height >= width:
         return {"desktop": False, "reason": "vertical source"}
-    face = pick_face(detections, len(grays), width)
-    if not face or face["presence"] < rules["min_presence"]:
+    faces = pick_faces(detections, len(grays), width)
+    present = [f for f in faces if f["presence"] >= rules["min_presence"]]
+    if not present:
         return {"desktop": False, "reason": "no steady face"}
-    fx, fy, fw, fh = [float(n) for n in face["box"]]
-    if fw / width > rules["max_face_w"]:
-        return {"desktop": False, "reason": "face fills the shot"}
-    if face["drift"] > rules["max_drift"]:
-        return {"desktop": False, "reason": "face moves around"}
+    # A webcam face is small and stays put. Faces in the video being watched (a reaction) are often as present but
+    # bigger or moving: skip those and keep looking, instead of judging the clip by them.
+    usable = [f for f in present if f["box"][2] / width <= rules["max_face_w"] and f["drift"] <= rules["max_drift"]]
+    if not usable:
+        top = present[0]
+        return {"desktop": False, "reason": "face fills the shot" if top["box"][2] / width > rules["max_face_w"] else "face moves around"}
     v, h = persistent_edges(grays, rules["edge"])
-    box = find_box(v, h, (fx, fy, fw, fh), rules)
+    # The first usable face with a clear box round it is the webcam; with none, the most present one, padded.
+    face, box = usable[0], None
+    for candidate in usable[:4]:
+        found = find_box(v, h, tuple(float(n) for n in candidate["box"]), rules)
+        if found:
+            face, box = candidate, found
+            break
+    fx, fy, fw, fh = [float(n) for n in face["box"]]
     face_out = {"x": fx / width, "y": fy / height, "w": fw / width, "h": fh / height}
     if box:
         x, y, w, hh, score = box

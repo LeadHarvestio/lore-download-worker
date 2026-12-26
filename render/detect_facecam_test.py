@@ -75,6 +75,31 @@ class FacecamTest(unittest.TestCase):
         cam = result["cam"]
         self.assertTrue(cam["x"] <= 360 / W <= cam["x"] + cam["w"], result)
 
+    def test_reaction_finds_the_webcam_behind_the_watched_video(self):
+        # A reaction: the video being watched has a big face in every frame, moving around; the streamer's webcam face
+        # is small and still in its box. The webcam is still found.
+        # The webcam face is missed in some frames (he looks down), so the watched face is on screen more.
+        box = (W - 200, H - 130, 190, 120)
+        cam_face = [f if i % 3 else [] for i, f in enumerate(face_for(box))]
+        watched = [[(150.0 + 30 * np.sin(i), 60.0 + 20 * np.cos(i), 170.0, 200.0, .97)] for i in range(12)]
+        dets = [watched[i] + cam_face[i] for i in range(12)]
+        self.check(detect.analyse(frames(box), dets), box)
+
+    def test_reaction_with_a_moving_small_face_still_finds_the_webcam(self):
+        # Small faces in the watched video wander; the still one in the box is the webcam.
+        box = (20, 210, 200, 130)
+        cam_face = [f if i % 4 else [] for i, f in enumerate(face_for(box))]
+        wander = [[(250.0 + 60 * i % 300, 40.0 + 25 * (i % 4), 40.0, 46.0, .9)] for i in range(12)]
+        dets = [wander[i] + cam_face[i] for i in range(12)]
+        self.check(detect.analyse(frames(box), dets), box)
+
+    def test_a_still_photo_in_the_watched_video_does_not_hide_the_webcam(self):
+        # A big face that does not move (a photo or a paused video) is not a webcam: it fills too much of the shot.
+        box = (20, 210, 200, 130)
+        cam_face = [f if i % 3 else [] for i, f in enumerate(face_for(box))]
+        photo = [[(300.0, 40.0, 160.0, 190.0, .98)] for _ in range(12)]
+        self.check(detect.analyse(frames(box), [photo[i] + cam_face[i] for i in range(12)]), box)
+
 
 if __name__ == "__main__":
     unittest.main()
