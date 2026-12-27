@@ -142,3 +142,22 @@ test("frames: stills at the asked seconds, inside the video, at most 48", async 
   assert.ok(frames.every(f => Buffer.from(f.jpeg, "base64").subarray(0, 2).toString("hex") === "ffd8"));
   assert.equal(await svc.frames("0b7c9a8e-1111-4222-8333-944455556666", ["1"]), null);
 });
+
+test("cut: a kept pick becomes its own H.264 MP4 of that stretch; out of range and lost copies say so", async () => {
+  const { longformCutSource } = await import("./links.js");
+  assert.deepEqual(longformCutSource("longform://0B7C9A8E-1111-4222-8333-944455556666?start=12.5&end=30&video=x"), { id: "0b7c9a8e-1111-4222-8333-944455556666", start: 12.5, end: 30 });
+  assert.equal(longformCutSource("https://x.com/a"), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+  const svc = createLongformService({ dir, steps: { async probe(s) { fs.writeFileSync(path.join(dir, "longform", s.id, "probe.json"), JSON.stringify({ duration: 40 })); },
+    audio: async () => {}, text: async () => {}, signals: async () => {}, scenes: async () => {} } });
+  const id = await svc.fromUpload(fs.createReadStream("/tmp/lf.mp4"), "lf.mp4");
+  await until(svc, id, "done");
+  const out = path.join(dir, "cut.mp4");
+  await svc.cut(id, 18, 26, out);
+  const { execFileSync } = await import("child_process");
+  const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_name", "-of", "json", out]).toString());
+  assert.ok(Math.abs(Number(info.format.duration) - 8) < .3, info.format.duration);
+  assert.equal(info.streams[0].codec_name, "h264");
+  await assert.rejects(svc.cut(id, 50, 60, out), /isn.t inside the video/);
+  await assert.rejects(svc.cut("0b7c9a8e-1111-4222-8333-944455556666", 1, 5, out), /no longer has this long video/);
+});

@@ -23,3 +23,11 @@ export function longformFetchUrl(raw) {
   }
   return { url: url.toString(), kind: "direct" };
 }
+
+/** A kept long-form pick as a download source: longform://<video id>?start=12.5&end=48 (the app's clip download job). */
+export function longformCutSource(raw) {
+  const m = String(raw || "").match(/^longform:\/\/([0-9a-f-]{36})\?(.+)$/i);
+  if (!m) return null;
+  const q = new URLSearchParams(m[2]), start = Number(q.get("start")), end = Number(q.get("end"));
+  return Number.isFinite(start) && Number.isFinite(end) ? { id: m[1].toLowerCase(), start, end } : null;
+}
