@@ -9,6 +9,7 @@ import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import { longformFetchUrl } from "./links.js";
+import { youtubeArgs, youtubeError } from "./youtube.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LONGFORM_MAX_BYTES = Number(process.env.LONGFORM_MAX_BYTES || 12 * 1024 ** 3);
@@ -40,7 +41,13 @@ export function parseScenes(stderr) {
   return out;
 }
 
-export function createLongformService({ dir, python = process.env.PYTHON_BIN || "python3", fetchImpl = fetch, steps = {} }) {
+/** yt-dlp for one YouTube video, at low priority, up to 3 hours. */
+export async function runYtdlp(url, base) {
+  const { args, cleanup } = youtubeArgs(url, base, { maxBytes: LONGFORM_MAX_BYTES });
+  try { await run(process.env.YTDLP_BIN || "yt-dlp", args, { timeoutMs: 3 * 3600_000 }); } finally { cleanup(); }
+}
+
+export function createLongformService({ dir, python = process.env.PYTHON_BIN || "python3", fetchImpl = fetch, steps = {}, ytdlp = runYtdlp }) {
   const root = path.join(dir, "longform");
   fs.mkdirSync(root, { recursive: true });
   const queue = [];
@@ -57,6 +64,16 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
       if (has(state.id, "video.mp4")) return;
       const target = longformFetchUrl(state.source?.url);
       if (target.error) throw new Error(target.error);
+      if (target.kind === "youtube") {
+        const base = file(state.id, "download");
+        for (const f of fs.readdirSync(folder(state.id))) if (f.startsWith("download.")) fs.rmSync(file(state.id, f), { force: true });
+        try { await ytdlp(target.url, base); }
+        catch (error) { throw new Error(youtubeError(error?.message || error)); }
+        const got = fs.readdirSync(folder(state.id)).find(f => /^download\.(mp4|mkv|webm)$/.test(f));
+        if (!got) throw new Error("YouTube download finished without a video file.");
+        fs.renameSync(file(state.id, got), file(state.id, "video.mp4"));
+        return;
+      }
       const response = await fetchImpl(target.url, { redirect: "follow" });
       if (!response.ok || !response.body) throw new Error(`The link answered ${response.status}. Check that it's shared with anyone who has the link.`);
       if (/text\/html/i.test(response.headers.get("content-type") || ""))
