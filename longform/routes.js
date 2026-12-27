@@ -20,6 +20,13 @@ export function registerLongformRoutes(app, auth, { dir, service = createLongfor
     const file = service.videoPath(req.params.id);
     file ? res.sendFile(file, { headers: { "Content-Type": "video/mp4", "Cache-Control": "private, max-age=300" } }) : res.status(404).json({ error: "Not found" });
   });
+  // Stills for Claude's look at possible action: ?t=12.5,13.5,... (seconds), &w=512 (width).
+  app.get("/api/longform/:id/frames", auth, async (req, res) => {
+    try {
+      const frames = await service.frames(req.params.id, String(req.query.t || "").split(","), Number(req.query.w) || 512);
+      frames ? res.json({ frames }) : res.status(404).json({ error: "Not found" });
+    } catch (error) { fail(res, error); }
+  });
   app.delete("/api/longform/:id", auth, (req, res) => service.remove(req.params.id) ? res.json({ deleted: true }) : res.status(409).json({ error: "It's being scanned right now." }));
   return service;
 }
