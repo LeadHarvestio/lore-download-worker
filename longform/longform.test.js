@@ -130,3 +130,15 @@ test("service: after a restart, unfinished videos carry on", async () => {
   await until(svc, id, "done");
   assert.ok(calls.includes("audio"));
 });
+
+test("frames: stills at the asked seconds, inside the video, at most 48", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+  const svc = createLongformService({ dir, steps: { async probe(s) { fs.writeFileSync(path.join(dir, "longform", s.id, "probe.json"), JSON.stringify({ duration: 40 })); },
+    audio: async () => {}, text: async () => {}, signals: async () => {}, scenes: async () => {} } });
+  const id = await svc.fromUpload(fs.createReadStream("/tmp/lf.mp4"), "lf.mp4");
+  await until(svc, id, "done");
+  const frames = await svc.frames(id, ["1", "20.04", "20", "39", "55", "x"], 320);
+  assert.deepEqual(frames.map(f => f.t), [1, 20, 39]);
+  assert.ok(frames.every(f => Buffer.from(f.jpeg, "base64").subarray(0, 2).toString("hex") === "ffd8"));
+  assert.equal(await svc.frames("0b7c9a8e-1111-4222-8333-944455556666", ["1"]), null);
+});

@@ -192,6 +192,24 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
     state: publicState,
     resume(id) { const s = read(id); if (!s) return false; if (s.status !== "done") { update(id, { status: "queued", stepLabel: "Waiting its turn", error: null }); enqueue(id); } return true; },
     videoPath: id => has(id, "video.mp4") ? file(id, "video.mp4") : null,
+    /** Small JPEG stills at the given seconds (at most 48, 2 at a time), for Claude to look at. */
+    async frames(id, times, width = 512) {
+      const video = has(id, "video.mp4") ? file(id, "video.mp4") : null;
+      if (!video) return null;
+      const duration = (() => { try { return JSON.parse(fs.readFileSync(file(id, "probe.json"), "utf8")).duration; } catch { return Infinity; } })();
+      const ts = [...new Set(times.map(Number).filter(t => Number.isFinite(t) && t >= 0 && t < duration).map(t => Math.round(t * 10) / 10))].slice(0, 48);
+      const w = Math.max(160, Math.min(768, Math.round(width) || 512));
+      const one = async t => {
+        const out = file(id, `frame-${crypto.randomUUID()}.jpg`);
+        try {
+          await run("ffmpeg", ["-v", "error", "-ss", String(t), "-i", video, "-frames:v", "1", "-vf", `scale=${w}:-2`, "-q:v", "6", "-y", out], { timeoutMs: 60_000 });
+          return { t, jpeg: fs.readFileSync(out).toString("base64") };
+        } catch { return { t, jpeg: null }; } finally { fs.rmSync(out, { force: true }); }
+      };
+      const results = [];
+      for (let i = 0; i < ts.length; i += 2) results.push(...await Promise.all(ts.slice(i, i + 2).map(one)));
+      return results.filter(r => r.jpeg);
+    },
     remove(id) { const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 1); if (running === id) return false; fs.rmSync(folder(id), { recursive: true, force: true }); return true; },
     stats: () => ({ running, waiting: queue.length }),
   };
