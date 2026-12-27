@@ -6,14 +6,17 @@ import path from "path";
 import { Readable } from "stream";
 import { longformFetchUrl } from "./links.js";
 import { createLongformService, parseScenes, STEPS } from "./service.js";
+import { youtubeArgs, youtubeCookieText, youtubeError } from "./youtube.js";
 
-test("links: Drive and Dropbox become direct downloads, YouTube is refused", () => {
+test("links: Drive and Dropbox become direct downloads, YouTube links become a plain watch link", () => {
   assert.equal(longformFetchUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing").url,
     "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOp&export=download&confirm=t");
   assert.equal(longformFetchUrl("https://www.dropbox.com/scl/fi/abc/vlog.mp4?rlkey=x&dl=0").url, "https://www.dropbox.com/scl/fi/abc/vlog.mp4?rlkey=x&dl=1");
   assert.equal(longformFetchUrl("https://cdn.example.com/v.mp4").kind, "direct");
-  for (const u of ["https://youtu.be/7oTBtm1PboE", "https://www.youtube.com/watch?v=Jp36eV9LIqA", "https://m.youtube.com/watch?v=x"])
-    assert.match(longformFetchUrl(u).error, /YouTube links aren't downloaded/);
+  assert.deepEqual(longformFetchUrl("https://youtu.be/7oTBtm1PboE?si=abc"), { url: "https://www.youtube.com/watch?v=7oTBtm1PboE", kind: "youtube" });
+  assert.equal(longformFetchUrl("https://m.youtube.com/watch?v=Jp36eV9LIqA&t=5&list=PL1").url, "https://www.youtube.com/watch?v=Jp36eV9LIqA");
+  assert.equal(longformFetchUrl("https://www.youtube.com/live/abcdEFGH123").url, "https://www.youtube.com/watch?v=abcdEFGH123");
+  assert.match(longformFetchUrl("https://www.youtube.com/@DukeDennis").error, /doesn't point at a video/);
   assert.match(longformFetchUrl("ftp://x/y.mp4").error, /Paste/);
   assert.match(longformFetchUrl("https://drive.google.com/drive/folders").error, /doesn't point at a file/);
 });
@@ -63,7 +66,7 @@ test("service: videos wait their turn, one at a time", async () => {
   assert.equal(most, 1);
 });
 
-test("service: a link is fetched; a web page instead of a video says what to do; YouTube is refused before anything is saved", async () => {
+test("service: a link is fetched; a web page instead of a video says what to do", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
   const { steps } = fakeSteps(dir, new Set());
   let page = true;
@@ -75,8 +78,38 @@ test("service: a link is fetched; a web page instead of a video says what to do;
   page = false; svc.resume(id);
   await until(svc, id, "done");
   assert.equal(fs.readFileSync(svc.videoPath(id), "utf8"), "videobytes");
-  assert.throws(() => svc.fromLink("https://youtu.be/abc"), /YouTube/);
+  assert.throws(() => svc.fromLink("https://youtube.com/@someone"), /doesn't point at a video/);
   assert.equal(fs.readdirSync(path.join(dir, "longform")).length, 1);
+});
+
+test("service: a YouTube link is downloaded with yt-dlp, and YouTube's refusal says what to do", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+  const { steps } = fakeSteps(dir, new Set());
+  let blocked = true;
+  const seen = [];
+  const ytdlp = async (url, base) => { seen.push(url); if (blocked) throw new Error("ERROR: [youtube] x: Sign in to confirm you're not a bot"); fs.writeFileSync(base + ".mp4", "yt"); };
+  const svc = createLongformService({ dir, steps, ytdlp });
+  const id = svc.fromLink("https://youtu.be/Jp36eV9LIqA");
+  assert.match((await until(svc, id, "failed")).error, /YouTube blocked the render server's download[\s\S]*YOUTUBE_COOKIES/);
+  blocked = false; svc.resume(id);
+  await until(svc, id, "done");
+  assert.equal(fs.readFileSync(svc.videoPath(id), "utf8"), "yt");
+  assert.deepEqual(seen, ["https://www.youtube.com/watch?v=Jp36eV9LIqA", "https://www.youtube.com/watch?v=Jp36eV9LIqA"]);
+});
+
+test("youtube: 720p MP4 at most, a JS runtime, cookies only when set and removed after", () => {
+  const { args, cleanup } = youtubeArgs("https://www.youtube.com/watch?v=x", "/tmp/a/download", { cookies: undefined });
+  assert.ok(args.includes("--no-playlist")); assert.ok(args.join(" ").includes("height<=720"));
+  assert.deepEqual(args.slice(args.indexOf("--js-runtimes"), args.indexOf("--js-runtimes") + 2), ["--js-runtimes", "node"]);
+  assert.ok(!args.includes("--cookies")); cleanup();
+  const cookies = youtubeCookieText(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n.tiktok.com\tTRUE\t/\tTRUE\t0\tx\ty");
+  assert.match(cookies, /youtube\.com/); assert.doesNotMatch(cookies, /tiktok/);
+  const signed = youtubeArgs("u", "/tmp/a/download", { cookies });
+  const file = signed.args[signed.args.indexOf("--cookies") + 1];
+  assert.ok(fs.existsSync(file)); signed.cleanup(); assert.ok(!fs.existsSync(file));
+  assert.equal(youtubeCookieText(Buffer.from(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc").toString("base64")).includes("SID"), true);
+  assert.match(youtubeError("ERROR: Private video. Sign in if you've been granted access"), /private/);
+  assert.match(youtubeError("HTTP Error 429: Too Many Requests", true), /may have expired/);
 });
 
 test("service: after a restart, unfinished videos carry on", async () => {
