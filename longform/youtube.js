@@ -23,7 +23,9 @@ export function youtubeCookieText(value = process.env.YOUTUBE_COOKIES) {
 export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), dir = os.tmpdir(), maxBytes } = {}) {
   let file;
   const args = ["--no-playlist", "--no-progress", "--newline", "--retries", "5", "--fragment-retries", "10", "--socket-timeout", "30",
-    "--js-runtimes", "node", "--remote-components", "ejs:github",
+    // Deno is yt-dlp's default runtime (installed in the image); node stays as a fallback. The solver scripts come
+    // from yt-dlp's GitHub (the single-file yt-dlp doesn't carry them).
+    "--js-runtimes", "deno", "--js-runtimes", "node", "--remote-components", "ejs:github",
     "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b",
     "--merge-output-format", "mp4", "-o", `${outputBase}.%(ext)s`];
   if (maxBytes) args.push("--max-filesize", String(maxBytes));
@@ -34,9 +36,12 @@ export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), di
 
 /** The last lines yt-dlp printed, without its advice links (they're long and say the same for every error). */
 export function ytdlpDetail(message) {
-  return String(message || "").split("\n").map(l => l.replace(/\s*See\s+https?:\/\/\S+.*$/i, "").replace(/\s+Also see\s+.*$/i, "").trim())
-    .filter(l => /ERROR|error|WARNING/.test(l)).slice(-2).join(" ").replace(/\s+/g, " ").slice(0, 260)
-    || String(message || "").trim().split("\n").slice(-1)[0].slice(0, 260);
+  const lines = String(message || "").split("\n").map(l => l.replace(/\s*(Also see|See|For more det\w*,? refer to)\s+https?:\/\/\S+.*$/i, "")
+    .replace(/\s*For more details.*$/i, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  // The error that stopped it first, then the warning before it (often the cause).
+  const errors = lines.filter(l => /^ERROR/i.test(l)), warnings = lines.filter(l => /^WARNING/i.test(l));
+  const picked = [errors.at(-1), warnings.at(-1)].filter(Boolean);
+  return (picked.length ? picked.join(" · ") : lines.at(-1) || "").slice(0, 320);
 }
 
 /** yt-dlp's refusal in words the owner can act on, with YouTube's own reason after it. */
