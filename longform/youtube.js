@@ -26,7 +26,9 @@ export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), di
     // Deno is yt-dlp's default runtime (installed in the image); node stays as a fallback. The solver scripts come
     // from yt-dlp's GitHub (the single-file yt-dlp doesn't carry them).
     "--js-runtimes", "deno", "--js-runtimes", "node", "--remote-components", "ejs:github",
-    "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b",
+    // H.264 first: iPhones and most browsers can't play YouTube's AV1 or VP9 copies, and the owner checks picks on a phone.
+    "-f", "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720][vcodec^=avc1]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b",
+    "-S", "vcodec:h264,res:720,acodec:m4a",
     "--merge-output-format", "mp4", "-o", `${outputBase}.%(ext)s`];
   if (maxBytes) args.push("--max-filesize", String(maxBytes));
   if (cookies) { file = path.join(dir, `youtube-cookies-${randomUUID()}.txt`); fs.writeFileSync(file, cookies, { mode: 0o600 }); args.push("--cookies", file); }

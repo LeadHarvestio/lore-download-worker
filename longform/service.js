@@ -89,14 +89,14 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
     },
     async probe(state) {
       if (has(state.id, "probe.json")) return;
-      const { out } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file(state.id, "video.mp4")], { timeoutMs: 120_000 });
+      const { out } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height", "-of", "json", file(state.id, "video.mp4")], { timeoutMs: 120_000 });
       const info = JSON.parse(out), duration = Number(info.format?.duration);
       const video = info.streams?.find(s => s.codec_type === "video"), audio = info.streams?.some(s => s.codec_type === "audio");
       if (!video) throw new Error("That file has no video in it.");
       if (!audio) throw new Error("That video has no sound, so there's nothing to follow.");
       if (!(duration > 0)) throw new Error("Couldn't read the video's length.");
       if (duration > LONGFORM_MAX_SECONDS) throw new Error(`That video is over ${LONGFORM_MAX_SECONDS / 3600} hours.`);
-      fs.writeFileSync(file(state.id, "probe.json"), JSON.stringify({ duration, width: video.width, height: video.height }));
+      fs.writeFileSync(file(state.id, "probe.json"), JSON.stringify({ duration, width: video.width, height: video.height, videoCodec: video.codec_name || null }));
     },
     async audio(state) {
       if (has(state.id, "audio.wav")) return;
