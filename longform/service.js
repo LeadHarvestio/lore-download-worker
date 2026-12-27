@@ -192,6 +192,19 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
     state: publicState,
     resume(id) { const s = read(id); if (!s) return false; if (s.status !== "done") { update(id, { status: "queued", stepLabel: "Waiting its turn", error: null }); enqueue(id); } return true; },
     videoPath: id => has(id, "video.mp4") ? file(id, "video.mp4") : null,
+    /** A kept pick: start to end cut from the long video into its own H.264 MP4 (frame-accurate, at most 3 minutes). */
+    async cut(id, start, end, outPath) {
+      const video = has(id, "video.mp4") ? file(id, "video.mp4") : null;
+      if (!video) throw Object.assign(new Error("The render server no longer has this long video. Get it again on the Long form page."), { status: 404 });
+      const duration = (() => { try { return JSON.parse(fs.readFileSync(file(id, "probe.json"), "utf8")).duration; } catch { return Infinity; } })();
+      const a = Math.max(0, Number(start)), b = Math.min(Number(end), duration);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || b - a < 1 || b - a > 180) throw Object.assign(new Error("That stretch isn't inside the video, or is longer than 3 minutes."), { status: 400 });
+      const part = outPath + ".part.mp4";
+      await run("ffmpeg", ["-y", "-v", "error", "-threads", "2", "-ss", a.toFixed(2), "-i", video, "-t", (b - a).toFixed(2), "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", part], { timeoutMs: 15 * 60_000 });
+      fs.renameSync(part, outPath);
+      return outPath;
+    },
     /** Small JPEG stills at the given seconds (at most 48, 2 at a time), for Claude to look at. */
     async frames(id, times, width = 512) {
       const video = has(id, "video.mp4") ? file(id, "video.mp4") : null;

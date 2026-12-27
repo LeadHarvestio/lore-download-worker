@@ -35,6 +35,7 @@ import { registerScrubSpriteRoutes } from "./render/scrub-sprite-routes.js";
 import { createEditProxyService } from "./render/edit-proxy.js";
 import { registerEditProxyRoutes } from "./render/edit-proxy-routes.js";
 import { registerLongformRoutes } from "./longform/routes.js";
+import { longformCutSource } from "./longform/links.js";
 
 var execFileAsync = promisify(execFile);
 var app = express();
@@ -563,7 +564,7 @@ app.get("/api/transcription-audio/:filename", auth, async function(req, res) {
 });
 
 app.get("/api/styles", auth, function(_req, res) {
-  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, zoomCurves: 1, steadyTracking: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, glance: API_KEY ? 1 : 0, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, segmentSplit: 1, sourceBorders: 2, facecamDetect: 1, desktopLayout: 1, filterLooks: 1, glow: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1, captionMotion: 1, personFollow: 1, impactShake: 1, launchTransitions: 1, zoomFill: 1, glanceFaces: API_KEY ? 1 : 0, shotCheck: API_KEY ? 1 : 0, tiktokSignIn: tiktokCookieText() ? 1 : 0, widePan: 1, frameZoomAnchor: 1, longform: longform ? 1 : 0, longformKept: process.env.LONGFORM_DIR ? 1 : 0, longformFrames: longform ? 1 : 0, longformYoutube: longform ? 1 : 0, youtubeSignIn: process.env.YOUTUBE_COOKIES ? 1 : 0 } });
+  res.json({ presets: PRESETS, fonts: Object.keys(FONTS), output: { width: OUT_W, height: OUT_H, fps: FPS, previewWidth: PREVIEW_W, previewHeight: PREVIEW_H }, capabilities: { editProxy: API_KEY ? 1 : 0, scrubSprites: API_KEY ? 1 : 0, runtimeQueues: API_KEY ? 1 : 0, headlinePosition: 1, captionVisibility: 1, affineTransforms: 1, sourceInstances: 2, voiceDucking: 1, segmentPunchIn: 1, zoomEffect: 1, zoomRamp: 1, zoomCurves: 1, steadyTracking: 1, flashBlend: 2, flashNormal: 1, monoEffect: 1, segmentFollow: 1, wipeEffect: 1, panEffect: 1, chatCards: 1, glance: API_KEY ? 1 : 0, sourcePanes: 1, trackedNameTags: 1, headlineVisibility: 1, signedMedia: 1, segmentPlacement: 1, segmentSplit: 1, sourceBorders: 2, facecamDetect: 1, desktopLayout: 1, filterLooks: 1, glow: 1, layerStack: 1, headlineDigits: 1, colorProcessing: 2, soundEffects: 1, imageLayers: 1, musicOffset: 1, videoFilters: 1, censorship: 1, audioMuteFrameMs: 10, headerLayout: 2, captionPreviewTiming: 1, sourceEditing: 1, foregroundPosition: 1, headlineCover: 1, headlineCoverStyle: 1, sourceEdit: 1, thumbnails: API_KEY ? 1 : 0, temporalEditing: 1, faceTracking: faceTrackingReady() ? 1 : 0, activeSpeaker: activeSpeakerReady() ? 1 : 0, trackingSpeed: 1, transcriptionAudio: 1, downloadQueue: 1, maxConcurrentDownloads: 2, renderQueue: 1, maxConcurrentRenders: maxConcurrentProcesses, livePreview: 1, interactiveRenderPriority: 1, advancedEditing: 1, flicker: 1, subscribeOverlays: 1, captionReference: 1, captionMotion: 1, personFollow: 1, impactShake: 1, launchTransitions: 1, zoomFill: 1, glanceFaces: API_KEY ? 1 : 0, shotCheck: API_KEY ? 1 : 0, tiktokSignIn: tiktokCookieText() ? 1 : 0, widePan: 1, frameZoomAnchor: 1, longform: longform ? 1 : 0, longformKept: process.env.LONGFORM_DIR ? 1 : 0, longformFrames: longform ? 1 : 0, longformCut: longform ? 1 : 0, longformYoutube: longform ? 1 : 0, youtubeSignIn: process.env.YOUTUBE_COOKIES ? 1 : 0 } });
 });
 
 app.get("/api/styles/fonts/:id", auth, function(req, res) {
@@ -694,7 +695,13 @@ async function processDownload(jobId, params) {
     var outputPath;
     var isImage = false;
 
-    if (isDirectImage(sourceUrl)) {
+    var cutFrom = longformCutSource(sourceUrl);
+    if (cutFrom) {
+      // A pick kept on the Long form page: cut from the long video, then the usual frame and webcam checks below.
+      if (!longform) throw new Error("Long videos aren't set up on this render server.");
+      console.log("[Download] Cutting a long-form pick: " + assetId + " " + cutFrom.start + "-" + cutFrom.end);
+      outputPath = await longform.cut(cutFrom.id, cutFrom.start, cutFrom.end, baseOutput + ".mp4");
+    } else if (isDirectImage(sourceUrl)) {
       console.log("[Download] Detected image URL, downloading directly: " + assetId);
       outputPath = await downloadDirectFile(assetId, sourceUrl);
       isImage = true;
