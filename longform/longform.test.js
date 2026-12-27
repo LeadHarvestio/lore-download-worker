@@ -110,6 +110,13 @@ test("youtube: 720p MP4 at most, a JS runtime, cookies only when set and removed
   assert.equal(youtubeCookieText(Buffer.from(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc").toString("base64")).includes("SID"), true);
   assert.match(youtubeError("ERROR: Private video. Sign in if you've been granted access"), /private/);
   assert.match(youtubeError("HTTP Error 429: Too Many Requests", true), /may have expired/);
+  // "webpage" or "message" is not an age check (it was read as one).
+  const page = youtubeError("WARNING: [youtube] Unable to download webpage: timed out\nERROR: [youtube] Jp36eV9LIqA: Requested format is not available. Use --list-formats", true);
+  assert.doesNotMatch(page, /adults/);
+  assert.match(page, /^YouTube download failed: WARNING: \[youtube\] Unable to download webpage: timed out ERROR: \[youtube\] Jp36eV9LIqA: Requested format is not available/);
+  assert.match(youtubeError("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."), /signed-in adults[\s\S]*YouTube said: ERROR/);
+  const bot = youtubeError("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ for how", false);
+  assert.match(bot, /blocked the render server's download/); assert.doesNotMatch(bot, /github\.com/);
 });
 
 test("service: after a restart, unfinished videos carry on", async () => {
