@@ -61,6 +61,11 @@ RUN case "$(uname -m)" in \
     curl --fail --location --retry 2 "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$YT_DLP_ASSET" -o /usr/local/bin/yt-dlp && \
     chmod a+rx /usr/local/bin/yt-dlp && yt-dlp --version && yt-dlp --list-impersonate-targets
 
+# YouTube's "n challenge" needs a JavaScript runtime that yt-dlp's solver supports: Deno (yt-dlp's default and first
+# choice). The image's node 20 is older than the solver now needs (node 22+).
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+RUN deno --version
+
 # make the bundled headline/caption fonts visible to fontconfig too
 RUN mkdir -p /usr/local/share/fonts/clip && cp fonts/*.ttf /usr/local/share/fonts/clip/ && fc-cache -f
 

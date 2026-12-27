@@ -100,7 +100,6 @@ test("service: a YouTube link is downloaded with yt-dlp, and YouTube's refusal s
 test("youtube: 720p MP4 at most, a JS runtime, cookies only when set and removed after", () => {
   const { args, cleanup } = youtubeArgs("https://www.youtube.com/watch?v=x", "/tmp/a/download", { cookies: undefined });
   assert.ok(args.includes("--no-playlist")); assert.ok(args.join(" ").includes("height<=720"));
-  assert.deepEqual(args.slice(args.indexOf("--js-runtimes"), args.indexOf("--js-runtimes") + 2), ["--js-runtimes", "node"]);
   assert.ok(!args.includes("--cookies")); cleanup();
   const cookies = youtubeCookieText(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n.tiktok.com\tTRUE\t/\tTRUE\t0\tx\ty");
   assert.match(cookies, /youtube\.com/); assert.doesNotMatch(cookies, /tiktok/);
@@ -113,7 +112,8 @@ test("youtube: 720p MP4 at most, a JS runtime, cookies only when set and removed
   // "webpage" or "message" is not an age check (it was read as one).
   const page = youtubeError("WARNING: [youtube] Unable to download webpage: timed out\nERROR: [youtube] Jp36eV9LIqA: Requested format is not available. Use --list-formats", true);
   assert.doesNotMatch(page, /adults/);
-  assert.match(page, /^YouTube download failed: WARNING: \[youtube\] Unable to download webpage: timed out ERROR: \[youtube\] Jp36eV9LIqA: Requested format is not available/);
+  assert.match(page, /^YouTube download failed: ERROR: \[youtube\] Jp36eV9LIqA: Requested format is not available\. Use --list-formats · WARNING: \[youtube\] Unable to download webpage: timed out/);
+  assert.deepEqual(args.filter((a, i) => args[i - 1] === "--js-runtimes"), ["deno", "node"]);
   assert.match(youtubeError("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."), /signed-in adults[\s\S]*YouTube said: ERROR/);
   const bot = youtubeError("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ for how", false);
   assert.match(bot, /blocked the render server's download/); assert.doesNotMatch(bot, /github\.com/);
