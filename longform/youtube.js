@@ -32,16 +32,24 @@ export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), di
   return { args, cleanup: () => { if (file) try { fs.unlinkSync(file); } catch {} } };
 }
 
-/** yt-dlp's refusal in words the owner can act on. */
+/** The last lines yt-dlp printed, without its advice links (they're long and say the same for every error). */
+export function ytdlpDetail(message) {
+  return String(message || "").split("\n").map(l => l.replace(/\s*See\s+https?:\/\/\S+.*$/i, "").replace(/\s+Also see\s+.*$/i, "").trim())
+    .filter(l => /ERROR|error|WARNING/.test(l)).slice(-2).join(" ").replace(/\s+/g, " ").slice(0, 260)
+    || String(message || "").trim().split("\n").slice(-1)[0].slice(0, 260);
+}
+
+/** yt-dlp's refusal in words the owner can act on, with YouTube's own reason after it. */
 export function youtubeError(message, cookiesSet = Boolean(youtubeCookieText())) {
-  const m = String(message || "");
-  if (/not a bot|sign in to confirm|429|too many requests/i.test(m))
-    return cookiesSet
+  const m = String(message || ""), said = ytdlpDetail(m), why = said ? ` (YouTube said: ${said})` : "";
+  if (/not a bot|HTTP Error 429|too many requests/i.test(m))
+    return (cookiesSet
       ? "YouTube blocked the render server's download even with the saved sign-in (YOUTUBE_COOKIES may have expired: export fresh cookies). Use a Drive or Dropbox link meanwhile."
-      : "YouTube blocked the render server's download (it asks cloud servers to sign in). Add YOUTUBE_COOKIES to the render server on Railway, or use a Drive or Dropbox link.";
-  if (/private video|members-only|join this channel/i.test(m)) return "That YouTube video is private or members-only.";
-  if (/age|inappropriate/i.test(m)) return "YouTube only shows that video to signed-in adults. Add YOUTUBE_COOKIES to the render server, or use a Drive link.";
-  if (/unavailable|removed|does not exist/i.test(m)) return "YouTube says that video isn't available.";
+      : "YouTube blocked the render server's download (it asks cloud servers to sign in). Add YOUTUBE_COOKIES to the render server on Railway, or use a Drive or Dropbox link.") + why;
+  if (/private video|members[- ]only|join this channel/i.test(m)) return "That YouTube video is private or members-only." + why;
+  if (/age[- ]restricted|confirm your age|inappropriate for some users/i.test(m))
+    return (cookiesSet ? "YouTube only shows that video to signed-in adults, and the saved sign-in wasn't accepted for it." : "YouTube only shows that video to signed-in adults. Add YOUTUBE_COOKIES to the render server, or use a Drive link.") + why;
+  if (/video unavailable|has been removed|does not exist/i.test(m)) return "YouTube says that video isn't available." + why;
   if (/larger than max-filesize|File is larger/i.test(m)) return "That video is too big for the render server.";
-  return "YouTube download failed: " + m.split("\n").filter(Boolean).slice(-2).join(" ").slice(0, 300);
+  return "YouTube download failed" + (said ? `: ${said}` : ".");
 }
