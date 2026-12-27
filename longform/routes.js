@@ -1,0 +1,25 @@
+import { createLongformService } from "./service.js";
+
+/** /api/longform: add a long video (link or raw MP4 upload), follow its free scan, play it, resume or delete it. */
+export function registerLongformRoutes(app, auth, { dir, service = createLongformService({ dir }) } = {}) {
+  const fail = (res, error) => res.status(error?.status || 500).json({ error: String(error?.message || error) });
+  app.post("/api/longform", auth, (req, res) => {
+    try { res.status(202).json({ id: service.fromLink(req.body?.url) }); } catch (error) { fail(res, error); }
+  });
+  app.post("/api/longform/upload", auth, async (req, res) => {
+    if (!/^(video\/mp4|application\/octet-stream)/i.test(req.headers["content-type"] || "")) return res.status(415).json({ error: "Send the MP4 as the request body." });
+    try { res.status(202).json({ id: await service.fromUpload(req, req.headers["x-filename"]) }); } catch (error) { fail(res, error); }
+  });
+  app.get("/api/longform/:id", auth, (req, res) => {
+    const state = service.state(req.params.id, req.query.scan === "1");
+    state ? res.json(state) : res.status(404).json({ error: "Not found" });
+  });
+  app.post("/api/longform/:id/resume", auth, (req, res) => service.resume(req.params.id) ? res.json(service.state(req.params.id)) : res.status(404).json({ error: "Not found" }));
+  // Express answers Range requests, so the app can play any part of a 2-hour video.
+  app.get("/api/longform/:id/video", auth, (req, res) => {
+    const file = service.videoPath(req.params.id);
+    file ? res.sendFile(file, { headers: { "Content-Type": "video/mp4", "Cache-Control": "private, max-age=300" } }) : res.status(404).json({ error: "Not found" });
+  });
+  app.delete("/api/longform/:id", auth, (req, res) => service.remove(req.params.id) ? res.json({ deleted: true }) : res.status(409).json({ error: "It's being scanned right now." }));
+  return service;
+}

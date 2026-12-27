@@ -50,6 +50,7 @@ RUN /opt/whisper-venv/bin/pip install --no-cache-dir onnxruntime==1.31.0 python_
 ENV ACTIVE_SPEAKER_MODEL_PATH=/app/render/light-asd.onnx
 COPY fonts ./fonts
 COPY download ./download
+COPY longform ./longform
 
 # Refresh after source changes: the earlier "latest" installation layer can be cached.
 RUN case "$(uname -m)" in \

@@ -1,0 +1,181 @@
+// Long videos (stream VODs, vlogs, interviews): their own queue, one at a time, so live clips never wait behind a
+// 2-hour interview. Each video lives in its own folder with a state file, and each step writes its own output, so a
+// failed or interrupted job picks up from the step that failed. The scan is free: our own Whisper, ffmpeg and numpy.
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+import { spawn } from "child_process";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
+import { fileURLToPath } from "url";
+import { longformFetchUrl } from "./links.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const LONGFORM_MAX_BYTES = Number(process.env.LONGFORM_MAX_BYTES || 12 * 1024 ** 3);
+export const LONGFORM_MAX_SECONDS = Number(process.env.LONGFORM_MAX_SECONDS || 6 * 3600);
+export const STEPS = ["fetch", "probe", "audio", "text", "signals", "scenes"];
+const STEP_LABEL = { fetch: "Getting the video", probe: "Checking the video", audio: "Taking out the sound", text: "Writing rough text",
+  signals: "Finding loud moments and silences", scenes: "Finding scene changes" };
+
+/** Runs a command at low priority; resolves with stdout and stderr, rejects with the end of stderr. */
+export function run(cmd, args, { timeoutMs = 6 * 3600_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("nice", ["-n", "15", cmd, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", d => { out += d; if (out.length > 64 * 1024 * 1024) child.kill("SIGKILL"); });
+    child.stderr.on("data", d => { err = (err + d).slice(-256 * 1024); });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("error", e => { clearTimeout(timer); reject(e); });
+    child.on("close", code => { clearTimeout(timer); code === 0 ? resolve({ out, err }) : reject(new Error(err.trim().split("\n").slice(-3).join(" ") || `${cmd} exited ${code}`)); });
+  });
+}
+
+/** Scene changes from ffmpeg's own scene score, on a small 4 fps copy (cheap, no extra dependency). */
+export function parseScenes(stderr) {
+  const out = [];
+  for (const m of stderr.matchAll(/pts_time:([\d.]+)/g)) {
+    const t = Math.round(Number(m[1]) * 10) / 10;
+    if (Number.isFinite(t) && (!out.length || t - out.at(-1) >= 1)) out.push(t);
+  }
+  return out;
+}
+
+export function createLongformService({ dir, python = process.env.PYTHON_BIN || "python3", fetchImpl = fetch, steps = {} }) {
+  const root = path.join(dir, "longform");
+  fs.mkdirSync(root, { recursive: true });
+  const queue = [];
+  let running = null;
+  const folder = id => path.join(root, id.replace(/[^a-f0-9-]/gi, ""));
+  const file = (id, name) => path.join(folder(id), name);
+  const read = id => { try { return JSON.parse(fs.readFileSync(file(id, "state.json"), "utf8")); } catch { return null; } };
+  const write = state => { const p = file(state.id, "state.json"); fs.writeFileSync(p + ".tmp", JSON.stringify(state)); fs.renameSync(p + ".tmp", p); return state; };
+  const update = (id, patch) => write({ ...read(id), ...patch, updatedAt: new Date().toISOString() });
+  const has = (id, name) => fs.existsSync(file(id, name));
+
+  const work = {
+    async fetch(state) {
+      if (has(state.id, "video.mp4")) return;
+      const target = longformFetchUrl(state.source?.url);
+      if (target.error) throw new Error(target.error);
+      const response = await fetchImpl(target.url, { redirect: "follow" });
+      if (!response.ok || !response.body) throw new Error(`The link answered ${response.status}. Check that it's shared with anyone who has the link.`);
+      if (/text\/html/i.test(response.headers.get("content-type") || ""))
+        throw new Error("The link opened a web page, not a video. Share the file with anyone who has the link, or upload the MP4.");
+      const size = Number(response.headers.get("content-length") || 0);
+      if (size > LONGFORM_MAX_BYTES) throw new Error("That file is too big for the render server.");
+      const part = file(state.id, "video.mp4.part");
+      let bytes = 0;
+      await pipeline(Readable.fromWeb(response.body), async function* (chunks) {
+        for await (const chunk of chunks) { bytes += chunk.length; if (bytes > LONGFORM_MAX_BYTES) throw new Error("That file is too big for the render server."); yield chunk; }
+      }, fs.createWriteStream(part));
+      fs.renameSync(part, file(state.id, "video.mp4"));
+    },
+    async probe(state) {
+      if (has(state.id, "probe.json")) return;
+      const { out } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file(state.id, "video.mp4")], { timeoutMs: 120_000 });
+      const info = JSON.parse(out), duration = Number(info.format?.duration);
+      const video = info.streams?.find(s => s.codec_type === "video"), audio = info.streams?.some(s => s.codec_type === "audio");
+      if (!video) throw new Error("That file has no video in it.");
+      if (!audio) throw new Error("That video has no sound, so there's nothing to follow.");
+      if (!(duration > 0)) throw new Error("Couldn't read the video's length.");
+      if (duration > LONGFORM_MAX_SECONDS) throw new Error(`That video is over ${LONGFORM_MAX_SECONDS / 3600} hours.`);
+      fs.writeFileSync(file(state.id, "probe.json"), JSON.stringify({ duration, width: video.width, height: video.height }));
+    },
+    async audio(state) {
+      if (has(state.id, "audio.wav")) return;
+      const part = file(state.id, "audio.part.wav");
+      await run("ffmpeg", ["-y", "-v", "error", "-threads", "2", "-i", file(state.id, "video.mp4"), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", part]);
+      fs.renameSync(part, file(state.id, "audio.wav"));
+    },
+    async text(state) {
+      if (has(state.id, "text.json")) return;
+      await run(python, [path.join(HERE, "rough-text.py"), file(state.id, "audio.wav"), file(state.id, "text.json")]);
+    },
+    async signals(state) {
+      if (has(state.id, "signals.json")) return;
+      await run(python, [path.join(HERE, "signals.py"), file(state.id, "audio.wav"), file(state.id, "signals.json")], { timeoutMs: 1800_000 });
+    },
+    async scenes(state) {
+      if (has(state.id, "scenes.json")) return;
+      const { err } = await run("ffmpeg", ["-v", "info", "-threads", "2", "-skip_frame", "nokey", "-i", file(state.id, "video.mp4"), "-an",
+        "-vf", "scale=160:-2,select='gt(scene,0.4)',showinfo", "-vsync", "vfr", "-f", "null", "-"]);
+      fs.writeFileSync(file(state.id, "scenes.json"), JSON.stringify({ scenes: parseScenes(err), keyframesOnly: true }));
+    },
+    ...steps,
+  };
+
+  async function next() {
+    if (running || !queue.length) return;
+    const id = queue.shift();
+    let state = read(id);
+    if (!state || state.status === "done") return next();
+    running = id;
+    try {
+      for (const step of STEPS) {
+        state = update(id, { status: "running", step, stepLabel: STEP_LABEL[step], error: null });
+        await work[step](state);
+      }
+      update(id, { status: "done", step: null, stepLabel: "Done", finishedAt: new Date().toISOString() });
+    } catch (error) {
+      // The step that failed is kept, and the outputs before it stay: Resume starts again from that step.
+      update(id, { status: "failed", error: String(error?.message || error).slice(0, 400) });
+    } finally {
+      running = null;
+      setImmediate(next);
+    }
+  }
+  const enqueue = id => { if (!queue.includes(id) && running !== id) queue.push(id); setImmediate(next); };
+
+  function create(source) {
+    const id = crypto.randomUUID();
+    fs.mkdirSync(folder(id), { recursive: true });
+    write({ id, status: "queued", step: null, stepLabel: "Waiting its turn", error: null, source, createdAt: new Date().toISOString() });
+    return id;
+  }
+  function publicState(id, withScan = false) {
+    const state = read(id);
+    if (!state) return null;
+    const json = name => { try { return JSON.parse(fs.readFileSync(file(id, name), "utf8")); } catch { return undefined; } };
+    const out = { ...state, source: state.source?.kind === "upload" ? { kind: "upload", name: state.source.name } : state.source,
+      position: queue.indexOf(id) + 1 || (running === id ? 0 : null), probe: json("probe.json"), stepsDone: STEPS.filter(s => stepDone(id, s)) };
+    if (withScan && state.status === "done") Object.assign(out, { text: json("text.json"), signals: json("signals.json"), scenes: json("scenes.json") });
+    return out;
+  }
+  const outputs = { fetch: "video.mp4", probe: "probe.json", audio: "audio.wav", text: "text.json", signals: "signals.json", scenes: "scenes.json" };
+  const stepDone = (id, step) => has(id, outputs[step]);
+
+  // After a restart, unfinished videos go back in the queue and carry on from their last finished step.
+  for (const name of fs.readdirSync(root)) {
+    const state = read(name);
+    if (state && (state.status === "queued" || state.status === "running")) enqueue(state.id);
+  }
+
+  return {
+    root,
+    fromLink(url) {
+      const target = longformFetchUrl(url);
+      if (target.error) { const e = new Error(target.error); e.status = 400; throw e; }
+      const id = create({ kind: target.kind, url: String(url).trim() });
+      enqueue(id); return id;
+    },
+    /** A raw MP4 upload, streamed straight to disk. */
+    async fromUpload(stream, name) {
+      const id = create({ kind: "upload", name: String(name || "video.mp4").slice(0, 200) });
+      const part = file(id, "video.mp4.part");
+      let bytes = 0;
+      try {
+        await pipeline(stream, async function* (chunks) {
+          for await (const chunk of chunks) { bytes += chunk.length; if (bytes > LONGFORM_MAX_BYTES) throw Object.assign(new Error("That file is too big for the render server."), { status: 413 }); yield chunk; }
+        }, fs.createWriteStream(part));
+      } catch (error) { fs.rmSync(folder(id), { recursive: true, force: true }); throw error; }
+      if (bytes === 0) { fs.rmSync(folder(id), { recursive: true, force: true }); throw Object.assign(new Error("The upload was empty."), { status: 400 }); }
+      fs.renameSync(part, file(id, "video.mp4"));
+      enqueue(id); return id;
+    },
+    state: publicState,
+    resume(id) { const s = read(id); if (!s) return false; if (s.status !== "done") { update(id, { status: "queued", stepLabel: "Waiting its turn", error: null }); enqueue(id); } return true; },
+    videoPath: id => has(id, "video.mp4") ? file(id, "video.mp4") : null,
+    remove(id) { const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 1); if (running === id) return false; fs.rmSync(folder(id), { recursive: true, force: true }); return true; },
+    stats: () => ({ running, waiting: queue.length }),
+  };
+}
