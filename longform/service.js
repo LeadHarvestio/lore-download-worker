@@ -9,7 +9,7 @@ import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import { longformFetchUrl } from "./links.js";
-import { youtubeArgs, youtubeError } from "./youtube.js";
+import { youtubeArgs, youtubeCookieJar, youtubeError } from "./youtube.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LONGFORM_MAX_BYTES = Number(process.env.LONGFORM_MAX_BYTES || 12 * 1024 ** 3);
@@ -43,7 +43,7 @@ export function parseScenes(stderr) {
 
 /** yt-dlp for one YouTube video, at low priority, up to 3 hours. */
 export async function runYtdlp(url, base) {
-  const { args, cleanup } = youtubeArgs(url, base, { maxBytes: LONGFORM_MAX_BYTES });
+  const { args, cleanup } = youtubeArgs(url, base, { maxBytes: LONGFORM_MAX_BYTES, cookieFile: youtubeCookieJar() });
   try { await run(process.env.YTDLP_BIN || "yt-dlp", args, { timeoutMs: 3 * 3600_000 }); } finally { cleanup(); }
 }
 

@@ -161,3 +161,23 @@ test("cut: a kept pick becomes its own H.264 MP4 of that stretch; out of range a
   await assert.rejects(svc.cut(id, 50, 60, out), /isn.t inside the video/);
   await assert.rejects(svc.cut("0b7c9a8e-1111-4222-8333-944455556666", 1, 5, out), /no longer has this long video/);
 });
+
+test("youtube cookies: one kept file yt-dlp can update, seeded again only when YOUTUBE_COOKIES changes", async () => {
+  const { youtubeCookieJar, youtubeArgs: args } = await import("./youtube.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yc-"));
+  const first = ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfirst";
+  const jar = youtubeCookieJar(dir, first);
+  assert.match(fs.readFileSync(jar, "utf8"), /SID\tfirst/);
+  assert.equal((fs.statSync(jar).mode & 0o777).toString(8), "600");
+  // yt-dlp swaps in YouTube's new cookies after a download: they're kept for the next one.
+  fs.writeFileSync(jar, "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\trotated\n");
+  assert.equal(youtubeCookieJar(dir, first), jar);
+  assert.match(fs.readFileSync(jar, "utf8"), /SID\trotated/);
+  // Fresh cookies pasted into Railway replace them.
+  youtubeCookieJar(dir, ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfresh");
+  assert.match(fs.readFileSync(jar, "utf8"), /SID\tfresh/);
+  assert.equal(youtubeCookieJar(dir, ""), undefined);
+  // The kept file is passed as is and never deleted.
+  const a = args("u", "/tmp/x/download", { cookieFile: jar });
+  assert.equal(a.args[a.args.indexOf("--cookies") + 1], jar); a.cleanup(); assert.ok(fs.existsSync(jar));
+});
