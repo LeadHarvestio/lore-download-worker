@@ -1,14 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 /**
  * YouTube downloads for long videos, the owner's choice (Dec 27). yt-dlp, at most 720p MP4 (enough to scan and cut
  * Shorts from, and far smaller than 4K). YouTube now needs a JavaScript runtime to read its player: node is in the
  * image, and the challenge solver comes from yt-dlp's GitHub. YouTube often asks cloud servers to sign in ("confirm
  * you're not a bot"); with YOUTUBE_COOKIES set on Railway (a cookies.txt export, as is or base64) yt-dlp signs in
- * with them. They go to a private temporary file for one download and are never logged.
+ * with them. They're never logged.
+ *
+ * YouTube swaps sign-in cookies as they're used, and yt-dlp writes the new ones back into its cookie file. So the
+ * cookies live in one private file on the long-video volume (youtubeCookieJar), which yt-dlp keeps up to date; a
+ * temporary copy per download threw the new cookies away, and the next download sent retired ones. The file is
+ * seeded from YOUTUBE_COOKIES, and seeded again whenever that variable changes.
  */
 export function youtubeCookieText(value = process.env.YOUTUBE_COOKIES) {
   const raw = String(value || "").trim();
@@ -20,7 +25,21 @@ export function youtubeCookieText(value = process.env.YOUTUBE_COOKIES) {
   return lines.length ? ["# Netscape HTTP Cookie File", ...lines].join("\n") + "\n" : undefined;
 }
 
-export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), dir = os.tmpdir(), maxBytes } = {}) {
+export function youtubeCookieJar(dir = process.env.LONGFORM_DIR || os.tmpdir(), value = process.env.YOUTUBE_COOKIES) {
+  const text = youtubeCookieText(value);
+  const jar = path.join(dir, ".youtube-cookies.txt"), seed = path.join(dir, ".youtube-cookies.seed");
+  if (!text) return undefined;
+  const hash = createHash("sha256").update(text).digest("hex");
+  const seeded = (() => { try { return fs.readFileSync(seed, "utf8").trim(); } catch { return ""; } })();
+  if (seeded !== hash || !fs.existsSync(jar)) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(jar, text, { mode: 0o600 });
+    fs.writeFileSync(seed, hash, { mode: 0o600 });
+  }
+  return jar;
+}
+
+export function youtubeArgs(url, outputBase, { cookies, cookieFile, dir = os.tmpdir(), maxBytes } = {}) {
   let file;
   const args = ["--no-playlist", "--no-progress", "--newline", "--retries", "5", "--fragment-retries", "10", "--socket-timeout", "30",
     // Deno is yt-dlp's default runtime (installed in the image); node stays as a fallback. The solver scripts come
@@ -31,7 +50,9 @@ export function youtubeArgs(url, outputBase, { cookies = youtubeCookieText(), di
     "-S", "vcodec:h264,res:720,acodec:m4a",
     "--merge-output-format", "mp4", "-o", `${outputBase}.%(ext)s`];
   if (maxBytes) args.push("--max-filesize", String(maxBytes));
-  if (cookies) { file = path.join(dir, `youtube-cookies-${randomUUID()}.txt`); fs.writeFileSync(file, cookies, { mode: 0o600 }); args.push("--cookies", file); }
+  // The kept cookie file (yt-dlp updates it in place); a one-off copy only when cookie text is passed in (tests).
+  if (cookieFile) args.push("--cookies", cookieFile);
+  else if (cookies) { file = path.join(dir, `youtube-cookies-${randomUUID()}.txt`); fs.writeFileSync(file, cookies, { mode: 0o600 }); args.push("--cookies", file); }
   args.push(url);
   return { args, cleanup: () => { if (file) try { fs.unlinkSync(file); } catch {} } };
 }
