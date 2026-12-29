@@ -14,6 +14,14 @@ import { youtubeArgs, youtubeCookieJar, youtubeError } from "./youtube.js";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LONGFORM_MAX_BYTES = Number(process.env.LONGFORM_MAX_BYTES || 12 * 1024 ** 3);
 export const LONGFORM_MAX_SECONDS = Number(process.env.LONGFORM_MAX_SECONDS || 6 * 3600);
+// A YouTube download at 720p is about 1.5 GB an hour, and joining its picture and sound briefly needs room for both.
+export const LONGFORM_MIN_FREE_BYTES = Number(process.env.LONGFORM_MIN_FREE_BYTES || 2.5 * 1024 ** 3);
+const GB = bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+/** Free and total bytes on the disk that holds dir (null where the platform can't say). */
+export function diskSpace(dir) {
+  try { const s = fs.statfsSync(dir); return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize }; } catch { return null; }
+}
+const DISK_FULL = /No space left|Errno 28|ENOSPC|Disk quota/i;
 export const STEPS = ["fetch", "probe", "audio", "text", "signals", "scenes"];
 const STEP_LABEL = { fetch: "Getting the video", probe: "Checking the video", audio: "Taking out the sound", text: "Writing rough text",
   signals: "Finding loud moments and silences", scenes: "Finding scene changes" };
@@ -47,7 +55,8 @@ export async function runYtdlp(url, base) {
   try { await run(process.env.YTDLP_BIN || "yt-dlp", args, { timeoutMs: 3 * 3600_000 }); } finally { cleanup(); }
 }
 
-export function createLongformService({ dir, python = process.env.PYTHON_BIN || "python3", fetchImpl = fetch, steps = {}, ytdlp = runYtdlp }) {
+export function createLongformService({ dir, python = process.env.PYTHON_BIN || "python3", fetchImpl = fetch, steps = {}, ytdlp = runYtdlp,
+  disk = diskSpace, minFreeBytes = LONGFORM_MIN_FREE_BYTES }) {
   const root = path.join(dir, "longform");
   fs.mkdirSync(root, { recursive: true });
   const queue = [];
@@ -58,6 +67,9 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
   const write = state => { const p = file(state.id, "state.json"); fs.writeFileSync(p + ".tmp", JSON.stringify(state)); fs.renameSync(p + ".tmp", p); return state; };
   const update = (id, patch) => write({ ...read(id), ...patch, updatedAt: new Date().toISOString() });
   const has = (id, name) => fs.existsSync(file(id, name));
+  const dropPartials = id => { try { for (const f of fs.readdirSync(folder(id))) if (/^download\.|\.part(\.|$)/.test(f)) fs.rmSync(file(id, f), { force: true }); } catch {} };
+  const roomMessage = space => `The render server's disk is full: ${space ? `${GB(space.freeBytes)} free of ${GB(space.totalBytes)}` : "no room left"}. ` +
+    "Press Done picking on long videos you've finished (that deletes their long files), then Carry on.";
 
   const work = {
     async fetch(state) {
@@ -66,9 +78,17 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
       if (target.error) throw new Error(target.error);
       if (target.kind === "youtube") {
         const base = file(state.id, "download");
-        for (const f of fs.readdirSync(folder(state.id))) if (f.startsWith("download.")) fs.rmSync(file(state.id, f), { force: true });
+        dropPartials(state.id);
+        const before = disk(folder(state.id));
+        if (before && before.freeBytes < minFreeBytes) throw new Error(roomMessage(before));
         try { await ytdlp(target.url, base); }
-        catch (error) { throw new Error(youtubeError(error?.message || error)); }
+        catch (error) {
+          // A failed download leaves its pieces behind: take them off the disk so they don't block the next one.
+          dropPartials(state.id);
+          const message = String(error?.message || error), after = disk(folder(state.id));
+          if (DISK_FULL.test(message) || /Conversion failed/i.test(message) && after && after.freeBytes < minFreeBytes) throw new Error(roomMessage(after));
+          throw new Error(youtubeError(message));
+        }
         const got = fs.readdirSync(folder(state.id)).find(f => /^download\.(mp4|mkv|webm)$/.test(f));
         if (!got) throw new Error("YouTube download finished without a video file.");
         fs.renameSync(file(state.id, got), file(state.id, "video.mp4"));
@@ -132,6 +152,8 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
         state = update(id, { status: "running", step, stepLabel: STEP_LABEL[step], error: null });
         await work[step](state);
       }
+      // The scan has read the sound; the 16 kHz copy (about 115 MB an hour) isn't needed after it.
+      fs.rmSync(file(id, "audio.wav"), { force: true });
       update(id, { status: "done", step: null, stepLabel: "Done", finishedAt: new Date().toISOString() });
     } catch (error) {
       // The step that failed is kept, and the outputs before it stay: Resume starts again from that step.
@@ -159,7 +181,7 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
     return out;
   }
   const outputs = { fetch: "video.mp4", probe: "probe.json", audio: "audio.wav", text: "text.json", signals: "signals.json", scenes: "scenes.json" };
-  const stepDone = (id, step) => has(id, outputs[step]);
+  const stepDone = (id, step) => has(id, outputs[step]) || step === "audio" && has(id, "signals.json") && has(id, "text.json");
 
   // After a restart, unfinished videos go back in the queue and carry on from their last finished step.
   for (const name of fs.readdirSync(root)) {
@@ -225,5 +247,26 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
     },
     remove(id) { const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 1); if (running === id) return false; fs.rmSync(folder(id), { recursive: true, force: true }); return true; },
     stats: () => ({ running, waiting: queue.length }),
+    /** Free space and each long video's size on disk, for the Long form page. */
+    disk() {
+      const videos = [];
+      for (const name of fs.readdirSync(root)) {
+        let bytes = 0;
+        try { for (const f of fs.readdirSync(folder(name))) bytes += fs.statSync(file(name, f)).size; } catch { continue; }
+        const state = read(name);
+        videos.push({ id: name, bytes, status: state?.status ?? null, hasVideo: has(name, "video.mp4") });
+      }
+      return { ...(disk(root) || { freeBytes: null, totalBytes: null }), minFreeBytes, videos };
+    },
+    /** Deletes the long-video folders the app no longer knows (kept lists every id it still has). Never the one running. */
+    sweep(keep) {
+      const known = new Set(keep.map(String)), removed = [];
+      for (const name of fs.readdirSync(root)) {
+        if (known.has(name) || running === name) continue;
+        const i = queue.indexOf(name); if (i >= 0) queue.splice(i, 1);
+        fs.rmSync(folder(name), { recursive: true, force: true }); removed.push(name);
+      }
+      return removed;
+    },
   };
 }

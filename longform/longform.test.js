@@ -181,3 +181,48 @@ test("youtube cookies: one kept file yt-dlp can update, seeded again only when Y
   const a = args("u", "/tmp/x/download", { cookieFile: jar });
   assert.equal(a.args[a.args.indexOf("--cookies") + 1], jar); a.cleanup(); assert.ok(fs.existsSync(jar));
 });
+
+test("disk: a full disk stops a YouTube download with a plain message, its pieces are removed, and low space is caught before starting", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+  const { steps } = fakeSteps(dir, new Set());
+  let free = 10 * 1024 ** 3, full = true;
+  const disk = () => ({ freeBytes: free, totalBytes: 5 * 1024 ** 3 });
+  const ytdlp = async (_url, base) => {
+    fs.writeFileSync(base + ".f136.mp4.part", "half"); fs.writeFileSync(base + ".f140.m4a", "sound");
+    if (full) { free = 1024 ** 2; throw new Error('File "yt_dlp/downloader/common.py", line 480, in download OSError: [Errno 28] No space left on device'); }
+    fs.writeFileSync(base + ".mp4", "yt");
+  };
+  const svc = createLongformService({ dir, steps, ytdlp, disk, minFreeBytes: 2 * 1024 ** 3 });
+  const id = svc.fromLink("https://youtu.be/Jp36eV9LIqA");
+  const failed = await until(svc, id, "failed");
+  assert.match(failed.error, /disk is full: 0\.0 GB free of 5\.0 GB[\s\S]*Done picking/);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "longform", id)).filter(f => f.startsWith("download.")), [], "the half download is gone");
+  // Still short of room: refused before yt-dlp runs.
+  full = false; svc.resume(id);
+  assert.match((await until(svc, id, "failed")).error, /disk is full/);
+  free = 10 * 1024 ** 3; svc.resume(id);
+  const done = await until(svc, id, "done");
+  assert.ok(!fs.existsSync(path.join(dir, "longform", id, "audio.wav")), "the scan's sound copy is removed once it's done");
+  assert.ok(done.stepsDone.includes("audio"));
+  // Conversion failures with no room left read as a full disk too.
+  const svc2 = createLongformService({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "lf-")), steps, disk: () => ({ freeBytes: 100, totalBytes: 5 * 1024 ** 3 }),
+    minFreeBytes: 0, ytdlp: async () => { throw new Error("ERROR: Postprocessing: Conversion failed!"); } });
+  const id2 = svc2.fromLink("https://youtu.be/Jp36eV9LIqA");
+  await until(svc2, id2, "failed");
+  assert.match(svc2.state(id2).error, /YouTube|Conversion|disk/i);
+});
+
+test("disk: the report lists each long video's size, and a sweep removes folders the app no longer has", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-"));
+  const { steps } = fakeSteps(dir, new Set());
+  const svc = createLongformService({ dir, steps, disk: () => ({ freeBytes: 3, totalBytes: 9 }) });
+  const keep = await svc.fromUpload(Readable.from([Buffer.from("keep me")]), "a.mp4");
+  const lost = await svc.fromUpload(Readable.from([Buffer.from("orphan")]), "b.mp4");
+  await until(svc, keep, "done"); await until(svc, lost, "done");
+  const report = svc.disk();
+  assert.equal(report.freeBytes, 3); assert.equal(report.totalBytes, 9);
+  assert.deepEqual(report.videos.map(v => v.id).sort(), [keep, lost].sort());
+  assert.ok(report.videos.find(v => v.id === keep).bytes >= 7);
+  assert.deepEqual(svc.sweep([keep]), [lost]);
+  assert.ok(svc.videoPath(keep)); assert.equal(svc.state(lost), null);
+});

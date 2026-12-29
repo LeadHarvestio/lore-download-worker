@@ -10,6 +10,13 @@ export function registerLongformRoutes(app, auth, { dir, service = createLongfor
     if (!/^(video\/mp4|application\/octet-stream)/i.test(req.headers["content-type"] || "")) return res.status(415).json({ error: "Send the MP4 as the request body." });
     try { res.status(202).json({ id: await service.fromUpload(req, req.headers["x-filename"]) }); } catch (error) { fail(res, error); }
   });
+  app.get("/api/longform/disk", auth, (_req, res) => { try { res.set("Cache-Control", "no-store").json(service.disk()); } catch (error) { fail(res, error); } });
+  // The app sends every long-video id it still has; folders it doesn't list (deleted, or lost track of) are removed.
+  app.post("/api/longform/sweep", auth, (req, res) => {
+    const keep = req.body?.keep;
+    if (!Array.isArray(keep) || keep.some(k => typeof k !== "string")) return res.status(400).json({ error: "Send keep: the ids the app still has." });
+    try { res.json({ removed: service.sweep(keep), ...service.disk() }); } catch (error) { fail(res, error); }
+  });
   app.get("/api/longform/:id", auth, (req, res) => {
     const state = service.state(req.params.id, req.query.scan === "1");
     state ? res.json(state) : res.status(404).json({ error: "Not found" });
