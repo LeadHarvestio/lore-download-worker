@@ -223,6 +223,7 @@ test("disk: the report lists each long video's size, and a sweep removes folders
   assert.equal(report.freeBytes, 3); assert.equal(report.totalBytes, 9);
   assert.deepEqual(report.videos.map(v => v.id).sort(), [keep, lost].sort());
   assert.ok(report.videos.find(v => v.id === keep).bytes >= 7);
-  assert.deepEqual(svc.sweep([keep]), [lost]);
+  assert.deepEqual(svc.sweep([keep]), [], "a folder made in the last hour stays");
+  assert.deepEqual(svc.sweep([keep], Date.now() + 2 * 3600_000), [lost]);
   assert.ok(svc.videoPath(keep)); assert.equal(svc.state(lost), null);
 });

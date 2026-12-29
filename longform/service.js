@@ -258,11 +258,15 @@ export function createLongformService({ dir, python = process.env.PYTHON_BIN || 
       }
       return { ...(disk(root) || { freeBytes: null, totalBytes: null }), minFreeBytes, videos };
     },
-    /** Deletes the long-video folders the app no longer knows (kept lists every id it still has). Never the one running. */
-    sweep(keep) {
+    /** Deletes the long-video folders the app no longer knows (kept lists every id it still has). Never the one running,
+     * nor one made in the last hour (the app saves a new video's id just after the render server makes it). */
+    sweep(keep, now = Date.now()) {
       const known = new Set(keep.map(String)), removed = [];
       for (const name of fs.readdirSync(root)) {
         if (known.has(name) || running === name) continue;
+        let born = 0; try { born = fs.statSync(folder(name)).birthtimeMs || fs.statSync(folder(name)).mtimeMs; } catch {}
+        const created = Date.parse(read(name)?.createdAt || "") || born;
+        if (now - created < 3600_000) continue;
         const i = queue.indexOf(name); if (i >= 0) queue.splice(i, 1);
         fs.rmSync(folder(name), { recursive: true, force: true }); removed.push(name);
       }
