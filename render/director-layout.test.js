@@ -219,3 +219,26 @@ test("follow everyone: each close-up follows its own person (followFaceId picks 
     assert.ok(p[2] > 190 && p[0] < 70, `second piece is on the right person: ${p}`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a followed close-up with a punch-in, enlarged past the frame's height, covers the whole frame (no blurred strip)", async () => {
+  // Owner report (Dec 28): 16:9 interview shots at the cover zoom (3.17) that follow a face exported with the blurred
+  // background showing above and below, while the preview filled the frame. The punch path let the picture slide down.
+  const dir = temp();
+  try {
+    const sw = 640, sh = 360, c = createCanvas(sw, sh), ctx = c.getContext("2d");
+    for (let y = 0; y < sh; y += 12) for (let x = 0; x < sw; x += 12) { ctx.fillStyle = (x + y) % 24 ? "#000" : "#fff"; ctx.fillRect(x, y, 12, 12); }
+    fs.writeFileSync(path.join(dir, "checker.png"), c.toBuffer("image/png"));
+    const source = path.join(dir, "checker.mp4");
+    run(["-loop", "1", "-i", path.join(dir, "checker.png"), "-t", "2", "-r", "30", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", "-threads", "1", source]);
+    const high = { ...track("top", .5), zoom: 1, track: track("top", .5).track.map(p => ({ ...p, y: .02 })) };
+    const style = resolveStyle("boxed_red", { layout: "blurfit", source: { zoom: 3.2, xPct: 50, yPct: 50, tracking: high } });
+    const edit = { segments: [{ srcStart: 0, srcEnd: 2, speed: 1, punchScale: 1.05, transform: { follow: true, zoom: 3.2, xPct: 50, yPct: 50 } }] };
+    const output = encode(dir, source, directorLayoutFilter(style, 216, 384, sw, sh, style.source, edit), "follow-punch");
+    const frame = await decoded(output, .6);
+    // Sharp checker reaches the top and bottom rows; a blurred strip would be flat grey there.
+    for (const y of [6, 40, 344, 378]) {
+      const row = Array.from({ length: 40 }, (_, i) => frame.pixel(88 + i, y)[0]);
+      assert.ok(Math.max(...row) - Math.min(...row) > 120, `row ${y} is blurred: ${Math.min(...row)}-${Math.max(...row)}`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

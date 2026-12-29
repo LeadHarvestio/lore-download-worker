@@ -79,7 +79,9 @@ function paneFilter(layout, width, height, sw, sh, settings, look, at, origin = 
   if (tracking?.enabled && tracking.track.length) {
     const points = smoothFaceTrack(tracking, Math.max(tracking.endSeconds, .1));
     const zoom = Math.max(settings.zoom, tracking.zoom);
-    const vh = layout === "fill" ? height : Math.min(height, fh / zoom);
+    // As in the preview and the plain tracked path (face-tracking-core, tracking-framing): once the picture is enlarged
+    // past the frame's height it covers the whole frame, so it can't slide down and show the blurred background.
+    const vh = layout === "fill" || fh >= height ? height : Math.min(height, fh / zoom);
     x = `min(max(${width/2}-(${pw})*((${sw}*(${trackExpression(points,"x",time)})-${cx})/${cw}),min(0,${width}-(${pw}))),max(0,(${width}-(${pw}))/2))`;
     y = `min(max(${height/2}-(${ph})*((${sh}*(${trackExpression(points,"y",time)})-${cy})/${ch}),${(height-vh)/2+vh}-(${ph})),${(height-vh)/2})`;
   }
