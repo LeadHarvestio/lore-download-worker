@@ -85,6 +85,23 @@ class AnalyzerTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, f"{analyzer.BUDGET}-second active budget"):
                 self.run_analysis(Capture())
 
+    def test_result_keeps_its_tracks_and_adds_empty_extras_and_cuts(self):
+        result, _ = self.run_analysis(Capture())
+        self.assertEqual(len(result["tracks"]), 1)
+        self.assertEqual(result["extraTracks"], [])
+        self.assertEqual(result["sceneCuts"], [])
+
+    def test_extra_tracks_are_the_longest_small_faces_past_the_twelve(self):
+        face = lambda i, n: [{"t": k / 10, "x": .3, "y": .3, "w": .04, "h": .07, "confidence": .8, "faceId": f"f{i}"}
+                             for k in range(n)]
+        rest = [face(1, 4), face(2, 40), face(3, 90)] + [face(10 + i, 6) for i in range(20)]
+        extra = analyzer.extra_tracks(rest)
+        self.assertEqual(len(extra), analyzer.EXTRA_TRACKS)
+        self.assertEqual([t[0]["faceId"] for t in extra[:2]], ["f3", "f2"])
+        self.assertNotIn("f1", [t[0]["faceId"] for t in extra])
+        long = analyzer.extra_tracks([face(5, 1000)])
+        self.assertLessEqual(len(long[0]), analyzer.EXTRA_POINTS)
+
 
 if __name__ == "__main__":
     unittest.main()

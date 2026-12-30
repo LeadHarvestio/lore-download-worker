@@ -53,8 +53,8 @@ var SOURCE_ZOOM_MAX = 5;
 var SOURCE_PAN_LIMITS = [-700, 800];
 var splitPaneSchema = z3.object({
   faceId: z3.string().min(1).max(40).optional(),
-  xPct: z3.number().finite().min(0).max(100).optional(),
-  yPct: z3.number().finite().min(0).max(100).optional(),
+  xPct: z3.number().finite().min(SOURCE_PAN_LIMITS[0]).max(SOURCE_PAN_LIMITS[1]).optional(),
+  yPct: z3.number().finite().min(SOURCE_PAN_LIMITS[0]).max(SOURCE_PAN_LIMITS[1]).optional(),
   zoom: z3.number().finite().min(1).max(SOURCE_ZOOM_MAX).optional()
 }).strict();
 var sourceEditSchema = z3.object({
