@@ -19,6 +19,24 @@ BUDGET = 150
 SPEAKER_DEADLINE = 310
 
 
+EXTRA_TRACKS = 16
+EXTRA_POINTS = 300
+
+
+def extra_tracks(rest):
+    """Faces past the 12 biggest, longest seen first: in a 20v1 the two small faces of the wide two-shot lose to
+    every close-up on size, so they never made the 12. Seen for at least half a second; no thumbnails."""
+    out = []
+    for points in sorted((p for p in rest if len(p) >= 5), key=len, reverse=True):
+        try:
+            out.append(compact_track(points, EXTRA_POINTS))
+        except ValueError:
+            continue
+        if len(out) == EXTRA_TRACKS:
+            break
+    return out
+
+
 def analyze(filename, model, evidence_file=None, speakers=False):
     started = time.monotonic()
     detector = cv2.FaceDetectorYN.create(model, "", (320, 320), .65, .3, 2000)
@@ -100,10 +118,13 @@ def analyze(filename, model, evidence_file=None, speakers=False):
                             thumbnails[identity] = base64.b64encode(encoded).decode("ascii")
         if frame_index < count * .95:
             raise ValueError("Source decoding ended early; no incomplete face result was accepted.")
-        valid = sorted((points for points in tracks.values() if len(points) >= 3),
-                       key=lambda p: sum(q["w"] * q["h"] for q in p), reverse=True)[:12]
+        ranked = sorted((points for points in tracks.values() if len(points) >= 3),
+                        key=lambda p: sum(q["w"] * q["h"] for q in p), reverse=True)
+        valid = ranked[:12]
         compact = [compact_track(points) for points in valid]
         ids = {p[0]["faceId"] for p in compact}
+        extra = extra_tracks(ranked[12:])
+        scene_cuts = [b["t"] for a, b in zip(evidence, evidence[1:]) if b["scene"] != a["scene"]]
         manifest = {"version": VERSION, "sampleFps": 10, "frames": len(evidence),
                     "maxSampleGapSeconds": round(max((b["t"] - a["t"] for a, b in zip(evidence, evidence[1:])), default=0), 4),
                     "duration": duration}
@@ -127,7 +148,9 @@ def analyze(filename, model, evidence_file=None, speakers=False):
                 speaker_evidence = analyze_speakers(filename, evidence, duration, os.environ.get("ACTIVE_SPEAKER_MODEL_PATH", "/app/render/light-asd.onnx"), budget=budget)
             except Exception as error:  # noqa: BLE001 - reported, never fatal to the face scan
                 speaker_error = str(error)[:300]
-        return {"tracks": compact, **({"speakerEvidence": speaker_evidence} if speakers else {}),
+        # tracks stays exactly as before (the 12 biggest faces); the extras and the angle cuts are new fields that
+        # only the 20v1 framing reads.
+        return {"tracks": compact, "extraTracks": extra, "sceneCuts": scene_cuts[:400], **({"speakerEvidence": speaker_evidence} if speakers else {}),
                 **({"speakerError": speaker_error} if speaker_error else {}),
                 "thumbnails": [{"faceId": k, "jpegBase64": v} for k, v in thumbnails.items() if k in ids],
                 "duration": duration, "analysisSeconds": round(time.monotonic() - started, 3),

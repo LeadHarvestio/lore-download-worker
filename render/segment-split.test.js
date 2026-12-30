@@ -61,3 +61,26 @@ test("a full 1080p render with a split-screen shot and a zoom effect finishes", 
     assert.ok(red(at(54, 48)), `top ${at(54, 48)}`); assert.ok(blue(at(54, 144)), `bottom ${at(54, 144)}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a pane's picture may slide past the pane (panePan): zoomed in, each pane reaches its own outer edge", { timeout: 60_000 }, () => {
+  // A 16:9 source with a green band on its left edge and a yellow one on its right: someone at the far edge of a
+  // two-shot. A half-height pane (432x384 here) at 2.4x holds a 1638 px wide picture: centred at 185 % (799 px) its
+  // left edge is at -20 px, so the green band shows; at -85 % the right edge is at 452 px and the yellow band shows.
+  const dir = mkdtempSync(path.join(tmpdir(), "split-pan-"));
+  try {
+    const input = path.join(dir, "in.mp4"), script = path.join(dir, "graph.txt");
+    execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `color=gray:s=${SW}x${SH}:r=30:d=1,drawbox=x=0:y=0:w=40:h=${SH}:color=green:t=fill,drawbox=x=${SW - 40}:y=0:w=40:h=${SH}:color=yellow:t=fill`, "-pix_fmt", "yuv420p", input]);
+    const edit = validateSourceEdit({ segments: [{ srcStart: 0, srcEnd: 1, transform: { split: { topPct: 50,
+      top: { xPct: 185, yPct: 50, zoom: 2.4 }, bottom: { xPct: -85, yPct: 50, zoom: 2.4 } } } }] }, 1);
+    writeFileSync(script, segmentFramingFilter("blurfit", W, H, SW, SH, { xPct: 50, yPct: 50 }, {}, edit));
+    const out = execFileSync(ffmpeg, ["-loglevel", "error", "-i", input, "-filter_complex_script", script, "-map", "[base]",
+      "-ss", "0.5", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 << 20 });
+    const at = (x, y) => [...out.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+    const green = ([r, g, b]) => g > 80 && r < 80 && b < 80, yellow = ([r, g, b]) => r > 150 && g > 150 && b < 80;
+    const top = H * .25 | 0, bottom = H * .75 | 0;
+    assert.ok(green(at(20, top)), `top pane shows the source's left edge: ${at(20, top)}`);
+    assert.ok(yellow(at(W - 20, bottom)), `bottom pane shows the source's right edge: ${at(W - 20, bottom)}`);
+    for (const y of [top, bottom]) for (const x of [2, W - 3]) assert.ok(!at(x, y).every(c => c < 20), `no gap at ${x},${y}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.throws(() => validateSourceEdit({ segments: [{ srcStart: 0, srcEnd: 1, transform: { split: { topPct: 50, top: { xPct: 801 }, bottom: {} } } }] }, 1));
+});
